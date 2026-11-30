@@ -33,17 +33,19 @@ elif [ -d "$LEGACY_PROFILE" ]; then
 else
   PROFILE="$HOME_DIR/profile"
 fi
+# this profile's browser and no other: a sibling like profile2 shares the prefix
+OWN="--user-data-dir=$PROFILE( |\$)"
 PORT="9222"
 HEADED="${NOTION_HEADED:-0}"
 UPGRADE=0
 
 case "${1:-}" in
   --stop)
-    pkill -f -- "--user-data-dir=$PROFILE" 2>/dev/null && echo "stopped" || echo "not running"
+    pkill -f -- "$OWN" 2>/dev/null && echo "stopped" || echo "not running"
     exit 0 ;;
   --reset)
     # only for a session that went bad; it throws away the login
-    pkill -f -- "--user-data-dir=$PROFILE" 2>/dev/null; sleep 2
+    pkill -f -- "$OWN" 2>/dev/null; sleep 2
     rm -rf "$PROFILE" && echo "profile cleared: $PROFILE"
     exit 0 ;;
   --headed) HEADED=1 ;;
@@ -112,7 +114,7 @@ REC_PIN="" REC_BIN=""
 if [ "$UPGRADE" = 1 ]; then
   [ -z "${CDP_BROWSER_BIN:-}" ] || {
     echo "CDP_BROWSER_BIN is set, so there is no owned browser to upgrade; unset it first." >&2; exit 1; }
-  pgrep -f -- "--user-data-dir=$PROFILE" >/dev/null && { echo "stop the running browser first: $0 --stop" >&2; exit 1; }
+  pgrep -f -- "$OWN" >/dev/null && { echo "stop the running browser first: $0 --stop" >&2; exit 1; }
   LATEST=$(npm view playwright@latest version --fetch-timeout=20000 --fetch-retries=1 2>/dev/null)
   [ -n "$LATEST" ] || { echo "cannot read the latest Playwright version from npm." >&2; exit 1; }
   if [ "$LATEST" = "$PIN" ] && [ "$REC_PIN" = "$PIN" ] && [ -x "$REC_BIN" ]; then
@@ -134,9 +136,9 @@ fi
 
 # a browser already serving the port needs nothing resolved, installed or online. --headed
 # is asked for to sign in, which a hidden browser cannot show: restart it in a window
-if running && [ "$HEADED" = 1 ] && pgrep -f -- "--user-data-dir=$PROFILE.*--headless" >/dev/null; then
+if running && [ "$HEADED" = 1 ] && pgrep -f -- "--user-data-dir=$PROFILE .*--headless" >/dev/null; then
   echo "restarting the hidden browser in a window to sign in ..."
-  pkill -f -- "--user-data-dir=$PROFILE" 2>/dev/null
+  pkill -f -- "$OWN" 2>/dev/null
   for i in $(seq 1 10); do running || break; sleep 1; done
 fi
 if running; then
@@ -172,8 +174,10 @@ if [ "$VERSION_CHANGED" = 1 ] && [ "$NEWEST" = "$LAST" ]; then
   echo "profile $PROFILE was last opened by Chromium $LAST, newer than this browser ($NOW)." >&2
   if [ -n "${CDP_BROWSER_BIN:-}" ]; then
     echo "opening it with an older one loses the logins: point CDP_BROWSER_BIN at a browser at least that new, or unset it and run $0 --upgrade." >&2
+    echo "no newer browser available? $0 --reset starts a fresh profile (the logins are lost)." >&2
   else
     echo "opening it with an older one loses the logins: run $0 --upgrade." >&2
+    echo "if --upgrade finds nothing newer, $0 --reset starts a fresh profile (the logins are lost)." >&2
   fi
   exit 1
 fi

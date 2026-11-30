@@ -73,7 +73,8 @@ RUNNER_RE = re.compile(r'\b(pytest|unittest|jest|vitest|mocha|rspec|phpunit|go\s
                        r'ctest|swift\s+test|flutter\s+test|mix\s+test|sbt\s+test|bazel\s+test|'
                        r'make\s+test|tox|nox)\b(?:-[\w-]+)?(?![.\w/])')
 # what a program that never got to run its tests says: the break made it unloadable rather than
-# wrong. Read only under an edit break — a deleting break is meant to make the import fail
+# wrong. Under a deleting break as well: deleting the module a test imports proves the test
+# imports it, not that it checks the clause
 # ponytail: a list of spellings, not a parser. A crash spelled otherwise (PHP `Fatal error`, a
 # Ruby `uninitialized constant`) reads as a caught red; add its spelling when one turns up. A
 # type-check row (`tsc`) whose break plants a type error reads CRASHED: give it a runtime test
@@ -1143,7 +1144,9 @@ def misfire(row, note, text):
     is not the break being caught."""
     if note.startswith(RAN_NOTHING):
         return 'RAN NOTHING', note
-    crash = CRASH_RE.search(text) if parse_break(row.brk)[1] is not None else None
+    # a deleting break too: a test whose import fails never reached the clause it names. A row
+    # about the file itself checks for the file (`test -f`), which prints no crash
+    crash = CRASH_RE.search(text)
     if crash:
         line = text[text.rfind('\n', 0, crash.start()) + 1:].split('\n', 1)[0].strip()
         return 'CRASHED', line[:96]

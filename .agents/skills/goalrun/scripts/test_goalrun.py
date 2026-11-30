@@ -1346,12 +1346,21 @@ def test_verify_flags_a_break_that_crashes_the_program_instead_of_failing_a_test
         assert 'VERIFIED A' not in out.stdout, out.stdout
 
 
-def test_verify_still_accepts_a_deleting_break_that_makes_the_import_fail():
-    """Deleting the file is the break's whole point; the import error is the expected red."""
+def test_verify_flags_a_deleting_break_whose_red_is_only_the_import_failing():
+    """Deleting the module a test imports reddens it before any assertion runs: the clause the
+    row names stays untested, the same hole as an edit break that leaves a name undefined."""
     with tempfile.TemporaryDirectory() as tmp:
         open(os.path.join(tmp, 'm.py'), 'w').write('X = 1\n')
         open(os.path.join(tmp, 't.py'), 'w').write('import m\nassert m.X == 1\n')
         ledger(tmp, f'A\tx\t{sys.executable} t.py\t—\tm.py\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 1 and 'CRASHED A' in out.stdout, out.stdout
+
+
+def test_verify_accepts_a_deleting_break_on_a_row_about_the_file_itself():
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, 'notes.md'), 'w').write('# notes\n')
+        ledger(tmp, 'A\tnotes exist\ttest -f notes.md\t—\tnotes.md\n')
         out = run_cli(tmp, '--verify')
         assert out.returncode == 0 and 'VERIFIED A' in out.stdout, out.stdout
 

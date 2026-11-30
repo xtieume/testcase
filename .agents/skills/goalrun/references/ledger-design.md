@@ -127,7 +127,7 @@ Three shapes that read as proof and are not:
 
 | Shape | What `--verify` says |
 | ----- | -------------------- |
-| Break weaker than its requirement — deleting `src/tax.py` for a rounding clause | `VERIFIED`, and the clause stays untested |
+| Break weaker than its requirement — deleting `src/tax.py` for a rounding clause | `CRASHED` when the test dies importing it; `VERIFIED` (the clause untested) when the check only opens the file |
 | Row already red before anything was planted | `ALREADY RED`, kept out of the sweep |
 | Check so broad it reddens on any defect | `BLAST` against rows shipping something else |
 

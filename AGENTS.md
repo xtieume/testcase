@@ -34,7 +34,7 @@ Agent skills for the requirement-to-ship pipeline, packaged for many agent hosts
 
 ## Review
 
-1. Run main's copy, never the PR's: `git show origin/main:scripts/review_skills.py | python3 - --base origin/main` (`--fix` if you will edit skills).
+1. Run main's copy, never the PR's, isolated from the checkout's modules: `git show origin/main:scripts/review_skills.py | python3 -I - --base origin/main` (`--fix` if you will edit skills). No output means `main` has no copy: pick by hand (below).
 2. Read each `SKILL.md` it prints. Follow it.
 3. Apply each `note` line.
 

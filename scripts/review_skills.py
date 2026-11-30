@@ -81,7 +81,9 @@ def fetch(sha):
                         ['-C', str(r), 'sparse-checkout', 'set', *(f'skills/{s}' for s in SKILLS)],
                         ['-C', str(r), 'fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', sha],
                         ['-C', str(r), 'checkout', '-q', 'FETCH_HEAD']):
-                if subprocess.run(['git', *cmd], capture_output=True).returncode != 0:
+                # bounded and never prompting: an unreachable GitHub must not hang a review
+                if subprocess.run(['git', *cmd], capture_output=True, timeout=120,
+                                  env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'}).returncode != 0:
                     return None
             if not complete(r):             # the pin names a commit without one of the skills
                 return None
@@ -92,13 +94,13 @@ def fetch(sha):
                 if not complete(dest):
                     shutil.rmtree(dest, ignore_errors=True)
                     os.rename(r, dest)
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return dest
 
 
 def changed(base):
-    r = subprocess.run(['git', 'diff', '--name-only', f'{base}...HEAD'], cwd=ROOT,
+    r = subprocess.run(['git', 'diff', '--name-only', '--no-renames', f'{base}...HEAD'], cwd=ROOT,
                        capture_output=True, text=True)
     if r.returncode:
         raise Stop(f'cannot diff {base}...HEAD; run `git fetch origin main`, or pass --paths')

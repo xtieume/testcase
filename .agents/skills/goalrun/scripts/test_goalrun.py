@@ -1428,6 +1428,10 @@ def test_named_test_first_waiver_needs_a_witnessed_red_in_the_journal():
             json.dump({**entry, 'command': 'pytest -q'}, open(os.path.join(evidence, 'b-check-1.json'), 'w'))
             assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
                 'a red of another command is not this check going red'
+            json.dump({**entry, 'note': 'interrupted', 'output': ''},
+                      open(os.path.join(evidence, 'i-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a check stopped by Ctrl-C never finished: no test went red'
             json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
                        'output': "E   NameError: name 'first' is not defined"},
                       open(os.path.join(evidence, 'c-check-1.json'), 'w'))
@@ -1461,12 +1465,15 @@ def test_crash_pattern_reads_the_exception_line_not_an_assertion_message():
 # ---- lint: checks that cannot fail, or whose failure is swallowed -------------------
 
 def test_lint_flags_a_runner_whose_exit_is_swallowed_by_a_pipe():
-    for check in ('pytest -q | grep -q passed', 'npm test | tee log.txt', 'pytest || true'):
+    for check in ('pytest -q | grep -q passed', 'npm test | tee log.txt', 'pytest || true',
+                  'make test; true', 'pytest -q ; echo done', 'pytest -q & wait',
+                  'set -o pipefail; pytest || true'):
         problems = ' '.join(goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')]))
-        assert 'rows A pipe' in problems, (check, problems)
-    ok = goalrun.lint([goalrun.Row('A', 'x', 'set -o pipefail; pytest -q | tee log.txt', '',
-                                   'f :: a :: b')])
-    assert not any('pipe' in p for p in ok), ok
+        assert 'rows A hand the exit code' in problems, (check, problems)
+    for check in ('set -o pipefail; pytest -q | tee log.txt', 'pytest -q -k "a|b"',
+                  "dotnet test --filter 'A|B'", 'cd app; pytest -q', 'pytest -q && echo ok'):
+        ok = goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')])
+        assert not any('exit code' in p for p in ok), (check, ok)
 
 
 def test_lint_flags_a_check_that_cannot_fail():
@@ -1522,6 +1529,45 @@ def test_manual_signature_with_a_scope_goes_stale_when_the_scope_changes():
                                                    'what_hash': goalrun.what_hash(UX.what),
                                                    'note': '', 'scope_hash': ''}})
             assert status == 'PASS'
+        finally:
+            os.chdir(here)
+
+
+def test_crash_note_does_not_carry_the_writer_token():
+    import types
+    fd = os.open('.', os.O_RDONLY)
+    goalrun.SESSION = types.SimpleNamespace(token='tok-secret', workspace_fd=fd,
+                                            record_check=lambda *a, **k: None)
+    try:
+        detail = {}
+        goalrun.run_check("echo 'NameError: name x (--token tok-secret)'; exit 1", detail=detail)
+        assert 'tok-secret' not in detail['text'], detail['text']
+    finally:
+        goalrun.SESSION = None
+        os.close(fd)
+
+
+def test_manual_scope_must_stay_inside_the_tree_and_off_symlinks():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'docs'))
+        open(os.path.join(tmp, 'docs', 'a.md'), 'w').write('a\n')
+        os.symlink('docs/a.md', os.path.join(tmp, 'link.md'))
+        os.symlink('docs', os.path.join(tmp, 'docs', 'loop'))
+        p = os.path.join(tmp, 'signoff.tsv')
+        here = os.getcwd()
+        os.chdir(tmp)
+        try:
+            for scope in ('../outside', '/etc', 'link.md', 'docs'):
+                row = goalrun.Row('UI', 'x', f'MANUAL:tuananh @ {scope}', '', '')
+                try:
+                    goalrun.sign([row], 'UI', 'tuananh', 'viewed', path=p)
+                except goalrun.Misuse as e:
+                    assert 'outside the tree' in str(e) or 'symlink' in str(e), e
+                else:
+                    raise AssertionError(f'signed a scope of {scope}')
+                sig = {'UI': {'who': 'tuananh', 'date': 'd', 'what_hash': goalrun.what_hash('x'),
+                              'note': '', 'scope_hash': 'whatever'}}
+                assert goalrun.decide(row, sig)[0] == 'WAIT', scope
         finally:
             os.chdir(here)
 

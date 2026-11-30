@@ -17,7 +17,7 @@ and the lint refuses `\&\&` or `\|\|` outright.
 | ------ | --- |
 | `id` | Short, stable, unique, uppercase. Names the row in `--only`, `--sign`, `--verify`. |
 | `what` | The condition in one sentence, carrying its `REQ-` id. Printed in the table; hashed into a `MANUAL` signature. |
-| `check` | The command running the test that implements this requirement's `TC-`, or `MANUAL:<owner>`. Exit 0 means the condition holds. Never empty, never a search over source code. |
+| `check` | The command running the test that implements this requirement's `TC-`, or `MANUAL:<owner>` (`MANUAL:<owner> @ <path>…` also binds the signature to those files, which must be inside the tree and not symlinks). Exit 0 means the condition holds. Never empty, never a search over source code. |
 | `deliverable` | Optional path this row must have produced. `—`, `-` or empty means none. Not allowed on a `MANUAL` row — a row belongs to a decider or a file, not both. |
 | `break` | The edit that plants the exact defect `check` exists to catch — `path :: what it says :: what it should say`, or a bare path to delete the file. Made and put back by `--verify`. Waivable only with a reason (below). |
 
@@ -137,7 +137,7 @@ can.
 
 ## What a check costs
 
-A verify costs one check per row, and `--blast` costs one per row per row. Narrow the command
+A verify costs two check runs per row (`MUTATION_RUNS = 2`: a caught red must repeat), and `--blast` costs one per row per row. Narrow the command
 and both shrink: one test project rather than the whole solution, one selector rather than the
 suite. `--verify` times every check on its first pass and prints what the proof and the sweep
 would cost before planting anything; read that line before deciding whether to pay for
@@ -198,8 +198,10 @@ command produces that answer. Laziness when you could have written the check: "t
 clean", "performance looks fine", "the migration is safe".
 
 `--sign` accepts only the named owner and stores that signer plus a hash of `what`.
-Verification needs that hash and the current `MANUAL:<owner>`; changing either returns `WAIT`
-until that owner's fresh `--sign`.
+With a scope (`@ <path>…`) it also stores a hash of those files. Verification needs the current
+`MANUAL:<owner>`, the `what` hash and, for a scoped row, the scope hash; changing any of them
+returns `WAIT` until that owner's fresh `--sign`. A signature written before the row had a scope
+covers no files, so it waits too.
 
 The lint catches: no rows; `MANUAL` without an owner; mostly-`MANUAL` ledgers; deliverables with
 no baseline; stale signatures and waivers; rows with no `break`; and, using the named run's reqs.txt,

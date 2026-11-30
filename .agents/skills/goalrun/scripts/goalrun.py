@@ -9,6 +9,7 @@ Legacy work without named runs reads `.testcases/goalrun/ledger.tsv` — one row
 
 `id`          unique.
 `check`       a shell command, or `MANUAL:<owner>` when a human must decide. Never empty.
+              `MANUAL:<owner> @ <path>...` also binds the signature to those files.
               A MANUAL row is decided by a person and cannot also name a deliverable.
 `deliverable` optional path this row must have produced; `—`, `-` or empty means none.
 `break`       the guarded file edit that plants the defect `check` exists to catch (`--verify`).
@@ -73,6 +74,9 @@ RUNNER_RE = re.compile(r'\b(pytest|unittest|jest|vitest|mocha|rspec|phpunit|go\s
                        r'make\s+test|tox|nox)\b(?![.\w/-])')
 # what a program that never got to run its tests says: the break made it unloadable rather than
 # wrong. Read only under an edit break — a deleting break is meant to make the import fail
+# ponytail: a list of spellings, not a parser. A crash spelled otherwise (PHP `Fatal error`, a
+# Ruby `uninitialized constant`) reads as a caught red; add its spelling when one turns up. A
+# type-check row (`tsc`) whose break plants a type error reads CRASHED: give it a runtime test
 # Python's exception names count only where a traceback or pytest's `E` puts them, at the start
 # of a line: an assertion message that merely mentions `NameError` is a test failing, not a crash
 CRASH_RE = re.compile(r'^\s*(?:E\s+)?(?:NameError|ImportError|ModuleNotFoundError|SyntaxError|'
@@ -253,7 +257,8 @@ def witnessed_red(row):
             continue
         if isinstance(e, dict) and e.get('row_id') == row.id and e.get('command') == row.check \
                 and e.get('phase') == 'measurement' and e.get('passed') is False \
-                and not e.get('timed_out') and not str(e.get('note') or '').startswith(RAN_NOTHING) \
+                and not e.get('timed_out') and e.get('note') != 'interrupted' \
+                and not str(e.get('note') or '').startswith(RAN_NOTHING) \
                 and not CRASH_RE.search(str(e.get('output') or '')):
             return True
     return False
@@ -293,6 +298,23 @@ def scope_of(row):
     """`MANUAL:<owner> @ <path> [<path>...]`: what the signature vouches for besides the
     wording. Change any of it and the signature no longer covers what is there."""
     return row.check.partition(':')[2].partition(' @ ')[2].split() if row.check.startswith('MANUAL:') else []
+
+
+def scope_problem(paths, cwd=None):
+    """Why these scope paths cannot be signed for, or None. A signature vouches for files in
+    the work: a path outside the tree, or a symlink whose target can change unseen, is not one."""
+    for path in paths:
+        if os.path.isabs(path) or os.pardir in path.split(os.sep):
+            return f'{path} is outside the tree; a signature vouches for the work, not the machine'
+        full = os.path.join(cwd or '.', path)
+        found = [full]
+        if os.path.isdir(full) and not os.path.islink(full):
+            for top, dirs, files in os.walk(full):
+                found += [os.path.join(top, n) for n in dirs + files]
+        for f in found:
+            if os.path.islink(f):
+                return f'{os.path.relpath(f, cwd or ".")} is a symlink; scope the file it points to'
+    return None
 
 
 def scope_hash(paths, cwd=None):
@@ -409,7 +431,8 @@ def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement', det
             raise
         out.seek(0)
         text = out.read().decode('utf-8', errors='replace')
-    detail['text'] = text
+    # misfire() quotes this text in a printed note: it must not carry the writer token either
+    detail['text'] = text.replace(SESSION.token, '[redacted]') if SESSION is not None and SESSION.token else text
     ok, note = code == 0, None
     if RUNNER_RE.search(cmd):
         # a runner that ran anything says so. Silence with exit 0 means the command never
@@ -638,6 +661,9 @@ def decide(row, signatures, baseline_files=None, timeout=1800, cwd=None, baselin
         if sig['what_hash'] != what_hash(row.what):
             return 'WAIT', f'awaiting {owner} — signature is for an older wording'
         scope = scope_of(row)
+        problem = scope_problem(scope, cwd)
+        if problem:
+            return 'WAIT', f'awaiting {owner} — {problem}'
         if scope and sig.get('scope_hash') != scope_hash(scope, cwd):
             return 'WAIT', f'awaiting {owner} — signed against an older {" ".join(scope)}'
         return 'PASS', f'signed by {sig["who"]} on {sig["date"]} — {sig["note"]}'
@@ -694,6 +720,9 @@ def sign(rows, row_id, who, note, path=None, today=None):
     owner = owner_of(row)
     if who != owner:
         raise Misuse(f'{row_id} is owned by {owner or "nobody"}; --who {who} cannot sign it')
+    problem = scope_problem(scope_of(row))
+    if problem:
+        raise Misuse(f'{row_id}: {problem}')
     note = ' '.join((note or '').split())
     today = today or datetime.date.today().isoformat()
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
@@ -791,18 +820,22 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
     if constant:
         problems.append(f'rows {", ".join(constant)} cannot fail — the check exits 0 whatever the '
                         f'code does; give the row a test that runs the code')
-    # the shell reports the last command of a pipe or `||` chain: `pytest | tee log` and
-    # `pytest || true` exit 0 with every test red
+    # the shell reports the last command it ran: `pytest | tee log`, `pytest || true`,
+    # `make test; true` and `pytest & wait` exit 0 with every test red. Quoted text is an
+    # argument (`-k "a|b"`), not shell syntax. ponytail: no full shell parser; escaped
+    # quotes and `pipefail` spelled inside a string fool it, and --verify still catches those
     swallowed = []
     for r in rows:
         m = RUNNER_RE.search(r.check)
-        rest = r.check[m.end():] if m else ''
-        if '||' in rest or (re.search(r'(?<!\|)\|(?!\|)', rest) and 'pipefail' not in r.check):
+        rest = re.sub(r"'[^']*'|\"[^\"]*\"", '', r.check[m.end():]) if m else ''
+        if '||' in rest or re.search(r';|(?<!&)&(?!&)', rest) or \
+                (re.search(r'(?<!\|)\|(?!\|)', rest) and 'pipefail' not in r.check):
             swallowed.append(r.id)
     if swallowed:
-        problems.append(f'rows {", ".join(swallowed)} pipe or `||` a test runner into another '
-                        f'command — the shell keeps the last exit code, so a red test reads as '
-                        f'PASS; drop the pipe, or start the check with `set -o pipefail;`')
+        problems.append(f'rows {", ".join(swallowed)} hand the exit code to a later command '
+                        f'(`|`, `||`, `;` or `&` after the test runner) — the shell keeps the '
+                        f'last exit code, so a red test reads as PASS; end the check with the '
+                        f'runner, or for a pipe start it with `set -o pipefail;`')
     ids = {r.id for r in rows}
     for sid in (signatures or {}):
         if sid not in ids:
@@ -1077,7 +1110,7 @@ def misfire(row, note, text):
     crash = CRASH_RE.search(text) if parse_break(row.brk)[1] is not None else None
     if crash:
         line = text[text.rfind('\n', 0, crash.start()) + 1:].split('\n', 1)[0].strip()
-        return 'CRASHED', line[:160]
+        return 'CRASHED', line[:96]
     return 'VERIFIED', note
 
 
@@ -1174,7 +1207,7 @@ def verify(rows, ids, timeout, cwd=None, blast=False, waived=(), budget=SWEEP_BU
                 again, again_note, again_hung = run_check(row.check, timeout, cwd, row_id=row.id,
                                                           phase='mutation', detail=again_detail)
                 if again_hung:
-                    verdict, note, hung = 'STUCK', again_note, True
+                    verdict, note = 'STUCK', again_note
                 elif again:
                     verdict = 'FLAKY'
                 else:
@@ -1443,8 +1476,9 @@ def _run_checks(a, rows, baseline):
         stale = [r.id for r in selected if not r.brk and not r.check.startswith('MANUAL:')
                  and r.id in supplied and r.id not in waived]
         if stale:
-            print(f'STALE WAIVER {", ".join(stale)} — witness the revised test red, then '
-                  'replace its verify-ok reason with a new test-first, seen red observation')
+            print(f'STALE WAIVER {", ".join(stale)} — witness the revised test red (in a named '
+                  'run: `--only <id>` while a stub makes its assertion fail), then replace its '
+                  'verify-ok reason with a new test-first, seen red observation')
             return 1
         if SESSION is None:
             undo_a_killed_run()

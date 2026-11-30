@@ -714,9 +714,11 @@ def test_checks_share_a_bytecode_cache_until_a_break_changes_source():
                     f'B\tsecond\t{record}; grep -q old old.txt\t—\t—\n')
         out = run_cli(tmp, '--verify', '--no-blast')
         prefixes = open(seen).read().split()
-        assert len(prefixes) == 3, (prefixes, out.stdout)
+        # the measurement of A and B, then A twice under its break: a red must repeat
+        assert len(prefixes) == 2 + goalrun.MUTATION_RUNS, (prefixes, out.stdout)
         assert prefixes[0] == prefixes[1], 'checks on unchanged source should share one cache'
         assert prefixes[2] != prefixes[0], 'a planted break must not reuse the earlier cache'
+        assert prefixes[2] == prefixes[3], 'repeats under one planted break share its cache'
         assert not any(os.path.exists(p) for p in prefixes), 'caches are removed'
 
 
@@ -837,7 +839,7 @@ def test_lint_flags_a_row_that_can_never_go_red():
 
 
 def test_lint_honours_a_verify_ok_waiver():
-    rows = [goalrun.Row('A', 'suite passes', 'true', '', '')]
+    rows = [goalrun.Row('A', 'suite passes', 'pytest -q', '', '')]
     waived = {'verify-ok': {'A': 'smoke row'}, 'no-row-ok': {}}
     assert goalrun.lint(rows, waived=waived) == []
 
@@ -858,12 +860,12 @@ def test_a_reasonless_waiver_cannot_eat_its_own_id():
         path = ledger(tmp, '# verify-ok: REQ-A-001\n'
                            '# verify-ok: REQ-A-010 - \n'
                            '# no-row-ok: REQ-B-002 — ships from the docs repo\n'
-                           'A\tx\ttrue\n')
+                           'A\tx\tpytest -q\n')
         w = goalrun.waivers(path)
         assert w['verify-ok'] == {}, w
         assert w['no-row-ok'] == {'REQ-B-002': 'ships from the docs repo'}, w
-        rows = [goalrun.Row('REQ-A-1', 'x', 'true', '', ''),
-                goalrun.Row('REQ-A-10', 'y', 'true', '', '')]
+        rows = [goalrun.Row('REQ-A-1', 'x', 'pytest -q', '', ''),
+                goalrun.Row('REQ-A-10', 'y', 'pytest -q', '', '')]
         assert len(goalrun.lint(rows, waived=w)) == 1, 'neither row is waived'
 
 
@@ -877,7 +879,7 @@ def test_an_empty_requirements_file_is_misuse():
 
 def test_lint_says_when_coverage_was_not_checked():
     with tempfile.TemporaryDirectory() as tmp:
-        ledger(tmp, 'A\tx\ttrue\t\tx\n')
+        ledger(tmp, 'A\tx\tpytest -q\t\tx\n')
         out = run_cli(tmp, '--lint-ledger')
         assert out.returncode == 0 and 'coverage not checked' in out.stdout, out.stdout
 
@@ -944,7 +946,7 @@ def test_lint_flags_a_waiver_pointing_at_nothing():
 
 
 def test_lint_refuses_a_ledger_that_waives_most_of_the_list():
-    rows = [goalrun.Row('A', 'REQ-1 x', 'true', '', 'x')]
+    rows = [goalrun.Row('A', 'REQ-1 x', 'pytest -q', '', 'x')]
     reqs = [f'REQ-{n}' for n in range(1, 11)]
     # nine ids waived one by one, each with its own reason — the shape that passed before
     waived = {'verify-ok': {}, 'no-row-ok': {r: f'reason {r}' for r in reqs[1:]}}
@@ -952,7 +954,7 @@ def test_lint_refuses_a_ledger_that_waives_most_of_the_list():
     assert any('9 of 10 requirements are waived' in p for p in problems), problems
     # a third of the list is still a gate
     ok = {'verify-ok': {}, 'no-row-ok': {r: 'ships elsewhere' for r in reqs[:2]}}
-    rows = [goalrun.Row(r, f'{r} holds', 'true', '', 'x') for r in reqs[2:]]
+    rows = [goalrun.Row(r, f'{r} holds', 'pytest -q', '', 'x') for r in reqs[2:]]
     assert not goalrun.lint(rows, waived=ok, requirements=reqs), goalrun.lint(
         rows, waived=ok, requirements=reqs)
 
@@ -1183,16 +1185,16 @@ def test_verify_says_the_selection_ran_nothing():
 
 
 def test_waived_shape_survives_a_requirements_call():
-    rows = [goalrun.Row('A', 'REQ-1 x', 'true', '', 'x')]
+    rows = [goalrun.Row('A', 'REQ-1 x', 'pytest -q', '', 'x')]
     with tempfile.TemporaryDirectory() as tmp:
-        path = ledger(tmp, '# no-row-ok: REQ-2 — out of scope\nA\tREQ-1 x\ttrue\t\tx\n')
+        path = ledger(tmp, '# no-row-ok: REQ-2 — out of scope\nA\tREQ-1 x\tpytest -q\t\tx\n')
         problems = goalrun.lint(rows, waived=goalrun.waivers(path),
                                 requirements=['REQ-1', 'REQ-2'])
         assert problems == [], problems
 
 
 def test_lint_names_requirements_no_row_measures():
-    rows = [goalrun.Row('EXPORT', 'REQ-EXP-001 csv export', 'true', '', 'x')]
+    rows = [goalrun.Row('EXPORT', 'REQ-EXP-001 csv export', 'pytest -q', '', 'x')]
     problems = goalrun.lint(rows, requirements=['REQ-EXP-001', 'REQ-DOC-002'])
     assert any('REQ-DOC-002' in p for p in problems), problems
     assert not any('REQ-EXP-001' in p for p in problems), problems
@@ -1201,7 +1203,7 @@ def test_lint_names_requirements_no_row_measures():
 
 
 def test_lint_does_not_let_req_10_satisfy_req_1():
-    rows = [goalrun.Row('A', 'REQ-10 done', 'true', '', 'x')]
+    rows = [goalrun.Row('A', 'REQ-10 done', 'pytest -q', '', 'x')]
     assert any('REQ-1:' in p for p in goalrun.lint(rows, requirements=['REQ-1']))
     assert goalrun.lint(rows, requirements=['REQ-10']) == []
 
@@ -1325,6 +1327,401 @@ def test_lint_names_a_break_that_is_still_a_shell_command():
     problems = ' '.join(goalrun.lint(rows))
     assert 'breaks that are not an edit: A' in problems, problems
     assert ' B ' not in problems, problems
+
+
+# ---- red for the wrong reason ------------------------------------------------------
+
+def test_verify_flags_a_break_that_crashes_the_program_instead_of_failing_a_test():
+    """The break names a constant the module never imported: the check dies of NameError, and
+    a check that cannot tell half-up from half-even read as VERIFIED."""
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, 'm.py'), 'w').write(
+            'from decimal import ROUND_HALF_UP\ndef mode():\n    return ROUND_HALF_UP\n')
+        open(os.path.join(tmp, 't.py'), 'w').write('import m\nassert m.mode() is not None\n')
+        ledger(tmp, f'A\tx\t{sys.executable} t.py\t—\tm.py :: return ROUND_HALF_UP :: '
+                    f'return ROUND_HALF_EVEN\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 1, out.stdout
+        assert 'CRASHED A' in out.stdout and 'NameError' in out.stdout, out.stdout
+        assert 'VERIFIED A' not in out.stdout, out.stdout
+
+
+def test_verify_flags_a_deleting_break_whose_red_is_only_the_import_failing():
+    """Deleting the module a test imports reddens it before any assertion runs: the clause the
+    row names stays untested, the same hole as an edit break that leaves a name undefined."""
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, 'm.py'), 'w').write('X = 1\n')
+        open(os.path.join(tmp, 't.py'), 'w').write('import m\nassert m.X == 1\n')
+        ledger(tmp, f'A\tx\t{sys.executable} t.py\t—\tm.py\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 1 and 'CRASHED A' in out.stdout, out.stdout
+
+
+def test_verify_accepts_a_deleting_break_on_a_row_about_the_file_itself():
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, 'notes.md'), 'w').write('# notes\n')
+        ledger(tmp, 'A\tnotes exist\ttest -f notes.md\t—\tnotes.md\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 0 and 'VERIFIED A' in out.stdout, out.stdout
+
+
+def test_verify_flags_a_flaky_check_whose_red_under_the_break_does_not_repeat():
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state:
+        make_tree(tmp)
+        counter = os.path.join(state, 'n')
+        open(os.path.join(tmp, 'flaky.sh'), 'w').write(
+            f'n=$(cat {counter} 2>/dev/null || echo 0)\necho $((n + 1)) > {counter}\n'
+            f'[ $((n % 2)) -eq 0 ] || {{ echo "timeout talking to fixture"; exit 1; }}\n')
+        ledger(tmp, 'A\tx\tsh flaky.sh\t—\told.txt :: old :: new\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 1, out.stdout
+        assert 'FLAKY A' in out.stdout and 'VERIFIED A' not in out.stdout, out.stdout
+        assert open(os.path.join(tmp, 'old.txt')).read() == 'old\n'
+
+
+def test_verify_reads_the_reason_of_every_red_under_the_break_not_only_the_first():
+    """The first run under the break fails on a flake, the second on the NameError the break
+    itself causes. Two reds, no caught defect."""
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as state:
+        counter = os.path.join(state, 'n')
+        open(os.path.join(tmp, 'm.py'), 'w').write(
+            'from decimal import ROUND_HALF_UP\ndef mode():\n    return ROUND_HALF_UP\n')
+        open(os.path.join(tmp, 't.py'), 'w').write(
+            f'import os, sys\nn = int(open({counter!r}).read()) if os.path.exists({counter!r}) else 0\n'
+            f'open({counter!r}, "w").write(str(n + 1))\n'
+            f'if n % 2: sys.exit("timeout talking to fixture")\n'
+            f'import m\nassert m.mode() is not None\n')
+        ledger(tmp, f'A\tx\t{sys.executable} t.py\t—\tm.py :: return ROUND_HALF_UP :: '
+                    f'return ROUND_HALF_EVEN\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 1 and 'CRASHED A' in out.stdout, out.stdout
+
+
+def test_verify_flags_a_break_under_which_the_runner_ran_no_test():
+    with tempfile.TemporaryDirectory() as tmp:
+        make_tree(tmp)
+        path = os.path.join(tmp, 'pytest')
+        open(path, 'w').write("#!/bin/sh\nif grep -q old old.txt; then echo '1 passed'; "
+                              "else echo 'collected 0 items'; fi\nexit 0\n")
+        os.chmod(path, 0o755)
+        ledger(tmp, 'A\tx\t./pytest -q\t—\told.txt :: old :: new\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 1, out.stdout
+        assert 'RAN NOTHING A' in out.stdout and 'VERIFIED A' not in out.stdout, out.stdout
+
+
+# ---- a test-first waiver needs a red the run saw ------------------------------------
+
+def test_named_test_first_waiver_needs_a_witnessed_red_in_the_journal():
+    import types
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)             # /var is a symlink on macOS; bindings refuse one
+        path = ledger(tmp, 'FIRST\tREQ-1 x\tpytest -q tests/test_first.py\n'
+                           '# verify-ok: FIRST — test-first, seen red on 2026-11-30\n')
+        rows = goalrun.load(path)
+        goalrun.bind_waivers(path, rows)
+        assert 'FIRST' in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+            'legacy runs have no journal; their waivers are unchanged'
+        evidence = os.path.join(tmp, 'evidence')
+        os.makedirs(evidence)
+        goalrun.SESSION = types.SimpleNamespace(evidence_dir=evidence)
+        try:
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a sentence saying "seen red" is not a red the run witnessed'
+            entry = {'command': 'pytest -q tests/test_first.py', 'row_id': 'FIRST',
+                     'row_hash': goalrun.waiver_hash(rows[0]),
+                     'phase': 'measurement', 'passed': False, 'timed_out': False,
+                     'note': 'ran no test (collected 0 items) — the filter matched nothing'}
+            json.dump(entry, open(os.path.join(evidence, 'a-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a runner that ran nothing is not a red test'
+            json.dump({**entry, 'command': 'pytest -q'}, open(os.path.join(evidence, 'b-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a red of another command is not this check going red'
+            json.dump({**entry, 'note': 'interrupted', 'output': ''},
+                      open(os.path.join(evidence, 'i-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a check stopped by Ctrl-C never finished: no test went red'
+            json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
+                       'output': "E   NameError: name 'first' is not defined"},
+                      open(os.path.join(evidence, 'c-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a test that crashed never reached its assertion: that red proves nothing'
+            json.dump({**entry, 'note': "sh: cd: can't cd to missing", 'output': "sh: cd: can't cd to missing"},
+                      open(os.path.join(evidence, 'n-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a red where no test reported a failure is not a test going red'
+            json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
+                       'output': 'E   assert 2 == 1', 'row_hash': 'an older revision of the row'},
+                      open(os.path.join(evidence, 'o-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a red seen before the row last changed was a red of another row'
+            json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
+                       'output': 'E   assert 2 == 1'},
+                      open(os.path.join(evidence, 'd-check-1.json'), 'w'))
+            assert 'FIRST' in goalrun.authorized_waivers(path, rows)['verify-ok']
+        finally:
+            goalrun.SESSION = None
+
+
+def test_zero_test_summary_is_read_where_the_runner_prints_it():
+    assert goalrun._zero_tests_matched('===== no tests ran in 0.01s =====')
+    assert goalrun._zero_tests_matched('No tests found, exiting with code 1')
+    # the application under test may print the words; the runner's own summary decides
+    assert goalrun._zero_tests_matched('search page: no tests found for query\n3 passed in 0.1s') is None
+
+
+def test_a_failing_suite_with_a_skip_is_not_an_empty_one():
+    for text in ('1 failed, 1 skipped in 0.12s', '=== 2 errors, 3 skipped in 1s ==='):
+        assert goalrun._zero_tests_matched(text) is None, text
+
+
+def test_run_check_flags_a_runner_that_ran_no_test_even_when_it_exits_nonzero():
+    # pytest exits 5 when its filter matched nothing: red, but no test went red
+    ok, note, _ = goalrun.run_check("echo 'no tests ran in 0.01s'; exit 5; pytest -q -k nothing")
+    assert not ok and note.startswith(goalrun.RAN_NOTHING), note
+
+
+def test_crash_pattern_reads_the_exception_line_not_an_assertion_message():
+    for crash in ("NameError: name 'x' is not defined", "E   NameError: name 'x' is not defined",
+                  "ImportError while importing test module '/t/test_a.py'",
+                  "E   ModuleNotFoundError: No module named 'app'",
+                  "_____ ERROR collecting test_a.py _____", "ReferenceError: foo is not defined"):
+        assert goalrun.CRASH_RE.search(crash), crash
+    for crash in ("AttributeError: module 'app' has no attribute 'rounded'",
+                  "src/a.ts(1,5): error TS2304: Cannot find name 'x'",
+                  "A.java:3: error: cannot find symbol", "error[E0425]: cannot find value `x`",
+                  "Cannot find module './app' from 'test.js'"):
+        assert goalrun.CRASH_RE.search(crash), crash
+    for fine in ('AssertionError: 2 != 1 : NameError is a string, not an exception',
+                 "E   assert 'ImportError' == 'ok'",
+                 "AssertionError: 'Cannot find module' != 'ok'",
+                 "expected the log to mention error TS2304, got nothing"):
+        assert not goalrun.CRASH_RE.search(fine), fine
+
+
+# ---- lint: checks that cannot fail, or whose failure is swallowed -------------------
+
+def test_lint_flags_a_runner_whose_exit_is_swallowed_by_a_pipe():
+    for check in ('pytest -q | grep -q passed', 'npm test | tee log.txt', 'pytest || true',
+                  'make test; true', 'pytest -q ; echo done', 'pytest -q & wait',
+                  'pytest -q 2>&1 | tee log', 'pytest -q; rc=$?; cleanup; exit $ret',
+                  'set -o pipefail; pytest || true'):
+        problems = ' '.join(goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')]))
+        assert 'rows A hand the exit code' in problems, (check, problems)
+    for check in ('set -o pipefail; pytest -q | tee log.txt', 'pytest -q -k "a|b"',
+                  'pytest -q; exit $?', 'pytest -q; rc=$?; rm -rf tmp; exit $rc',
+                  "dotnet test --filter 'A|B'", 'cd app; pytest -q', 'pytest -q && echo ok',
+                  'pytest -q 2>&1', 'pytest -q >log 2>&1', 'pytest -q &>log'):
+        ok = goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')])
+        assert not any('exit code' in p for p in ok), (check, ok)
+
+
+def test_lint_flags_a_check_that_cannot_fail():
+    rows = [goalrun.Row(i, 'x', c, '', 'f :: a :: b')
+            for i, c in (('T', 'true'), ('C', ':'), ('E', 'exit 0'), ('S', 'echo all good'))]
+    problems = ' '.join(goalrun.lint(rows))
+    assert 'rows T, C, E, S cannot fail' in problems, problems
+
+
+def test_lint_lets_a_waived_hygiene_row_search_text():
+    """The searches-text message offers a waiver; the waiver has to be honoured."""
+    rows = [goalrun.Row('H', 'changelog mentions 2.0', 'grep -q 2.0 CHANGELOG.md', '', '')]
+    waived = {'verify-ok': {'H': 'hygiene, not a requirement'}, 'no-row-ok': {}}
+    assert not any('search text' in p for p in goalrun.lint(rows, waived=waived)), \
+        goalrun.lint(rows, waived=waived)
+
+
+def test_runner_list_covers_common_runners_and_their_zero_tests_spellings():
+    for cmd in ('bun test', 'deno test', 'npx playwright test', 'npx cypress run', 'ctest',
+                'swift test', 'flutter test', 'mix test', 'sbt test', 'bazel test //...',
+                'tox -e py', 'nox', 'make test'):
+        assert goalrun.RUNNER_RE.search(cmd), cmd
+    for text in ('No tests found, exiting with code 0', 'No tests were found!!!',
+                 'No test files found'):
+        assert goalrun._zero_tests_matched(text), text
+
+
+# ---- a MANUAL signature can cover code, not just wording ---------------------------
+
+def test_manual_signature_with_a_scope_goes_stale_when_the_scope_changes():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'src', 'theme'))
+        css = os.path.join(tmp, 'src', 'theme', 'a.css')
+        open(css, 'w').write('body{}\n')
+        row = goalrun.Row('UI', 'theme looks right', 'MANUAL:tuananh @ src/theme', '', '')
+        assert goalrun.owner_of(row) == 'tuananh'
+        p = os.path.join(tmp, 'signoff.tsv')
+        here = os.getcwd()
+        os.chdir(tmp)
+        try:
+            goalrun.sign([row], 'UI', 'tuananh', 'viewed', path=p)
+            status, note = goalrun.decide(row, goalrun.load_signatures(p))
+            assert status == 'PASS', note
+            open(css, 'w').write('body{color:red}\n')
+            status, note = goalrun.decide(row, goalrun.load_signatures(p))
+            assert status == 'WAIT' and 'older src/theme' in note, (status, note)
+            # a signature written before scopes existed covers no code: re-sign
+            open(p, 'w').write(f'UI\ttuananh\t2026-01-01\t{goalrun.what_hash(row.what)}\tok\n')
+            status, note = goalrun.decide(row, goalrun.load_signatures(p))
+            assert status == 'WAIT', (status, note)
+            # an unscoped row is untouched by any of this
+            status, _ = goalrun.decide(UX, {'UX': {'who': 'tuananh', 'date': 'd',
+                                                   'what_hash': goalrun.what_hash(UX.what),
+                                                   'note': '', 'scope_hash': ''}})
+            assert status == 'PASS'
+        finally:
+            os.chdir(here)
+
+
+def test_crash_note_does_not_carry_the_writer_token():
+    import types
+    fd = os.open('.', os.O_RDONLY)
+    goalrun.SESSION = types.SimpleNamespace(token='tok-secret', workspace_fd=fd,
+                                            record_check=lambda *a, **k: None)
+    try:
+        detail = {}
+        goalrun.run_check("echo 'NameError: name x (--token tok-secret)'; exit 1", detail=detail)
+        assert 'tok-secret' not in detail['text'], detail['text']
+    finally:
+        goalrun.SESSION = None
+        os.close(fd)
+
+
+def test_manual_scope_hashes_build_folders_it_names():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'review', 'build'))
+        f = os.path.join(tmp, 'review', 'build', 'page.html')
+        open(f, 'w').write('a')
+        before = goalrun.scope_hash(['review'], tmp)
+        open(f, 'w').write('b')
+        assert goalrun.scope_hash(['review'], tmp) != before
+
+
+def test_manual_scope_over_the_root_ignores_goalrun_state_and_pipes():
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, 'page.html'), 'w').write('a')
+        os.makedirs(os.path.join(tmp, '.testcases', 'goalrun'))
+        before = goalrun.scope_hash(['.'], tmp)
+        # signing writes signoff.tsv under the scope: that must not stale the signature
+        open(os.path.join(tmp, '.testcases', 'goalrun', 'signoff.tsv'), 'w').write('x')
+        assert goalrun.scope_hash(['.'], tmp) == before
+        os.mkfifo(os.path.join(tmp, 'pipe'))
+        goalrun.scope_hash(['.'], tmp)          # returns: a FIFO is not opened
+
+
+def test_waiver_evidence_reads_junit_failure_totals():
+    for text in ('Tests run: 1, Failures: 1, Errors: 0', 'testFoo(AppTest)  Time elapsed: 0.1 s  <<< FAILURE!'):
+        assert goalrun.TEST_FAILED_RE.search(text), text
+    assert not goalrun.TEST_FAILED_RE.search('Tests run: 3, Failures: 0, Errors: 0')
+
+
+def test_manual_scope_hash_binds_the_declared_roots_modes_and_quoted_paths():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'dir'))
+        f = os.path.join(tmp, 'dir', 'x')
+        open(f, 'w').write('a')
+        assert goalrun.scope_hash(['dir'], tmp) != goalrun.scope_hash(['dir/x'], tmp), \
+            'narrowing the scope is a new thing to sign'
+        before = goalrun.scope_hash(['dir'], tmp)
+        os.chmod(f, 0o755)
+        assert goalrun.scope_hash(['dir'], tmp) != before, 'a mode change is a change'
+    row = goalrun.Row('UI', 'x', 'MANUAL:ann @ "docs/Dark Mode.png" src', '', '')
+    assert goalrun.scope_of(row) == ['docs/Dark Mode.png', 'src']
+    assert goalrun.owner_of(row) == 'ann'
+
+
+def test_runner_and_crash_spellings_hold_at_their_edges():
+    for cmd in ('pytest-3 -q', './pytest-wrapper -q', 'python3 -m pytest -q'):
+        assert goalrun.RUNNER_RE.search(cmd), cmd
+    for cmd in ('cat tox.ini', 'ls pytest.ini'):
+        assert not goalrun.RUNNER_RE.search(cmd), cmd
+    # captured application output is not the crash; the traceback's last line is
+    assert not goalrun.CRASH_RE.search('NameError handled normally\nE   assert 2 == 1')
+    assert goalrun.CRASH_RE.search("ImportError while importing test module '/t/test_a.py'")
+
+
+def test_manual_scope_rejects_an_empty_marker_unreadable_files_and_takes_any_name():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)             # /var is a symlink on macOS
+        for check in ('MANUAL:ann @ ', 'MANUAL:ann @'):
+            row = goalrun.Row('UI', 'x', check, '', '')
+            assert goalrun.owner_of(row) == 'ann', check
+            assert goalrun.scope_problem(goalrun.scope_of(row), tmp), check
+        os.makedirs(os.path.join(tmp, 'd'))
+        secret = os.path.join(tmp, 'd', 'secret')
+        open(secret, 'w').write('a')
+        os.chmod(secret, 0)
+        try:
+            if not os.access(secret, os.R_OK):      # root reads anything; nothing to prove there
+                assert 'cannot be read' in (goalrun.scope_problem(['d'], tmp) or '')
+        finally:
+            os.chmod(secret, 0o644)
+        try:                                    # APFS refuses a name that is not UTF-8
+            open(os.path.join(os.fsencode(tmp), b'd', b'caf\xe9'), 'wb').write(b'x')
+        except OSError:
+            return
+        goalrun.scope_hash(['d'], tmp)          # a name that is not UTF-8 hashes, not crashes
+
+
+def test_verify_needs_a_test_failure_from_a_runner_not_any_red():
+    """A runner that dies before any test ran (a compile error in any spelling) has caught
+    nothing: under a break, a runner's red counts only when it reports a failing test."""
+    with tempfile.TemporaryDirectory() as tmp:
+        make_tree(tmp)
+        open(os.path.join(tmp, 'mvn'), 'w').write(
+            '#!/bin/sh\ngrep -q new old.txt && { echo "[ERROR] Foo.java:[7,21] incompatible types"; '
+            'echo "BUILD FAILURE"; exit 1; }\necho "Tests run: 1, Failures: 0"\n')
+        os.chmod(os.path.join(tmp, 'mvn'), 0o755)
+        ledger(tmp, 'A\tx\t./mvn test\t—\told.txt :: old :: new\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 1 and 'CRASHED A' in out.stdout, out.stdout
+
+
+def test_manual_scope_over_the_root_signs_past_symlinks_in_git_and_goalrun_state():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        open(os.path.join(tmp, 'page.html'), 'w').write('a')
+        os.makedirs(os.path.join(tmp, '.git', 'hooks'))
+        os.symlink('../../page.html', os.path.join(tmp, '.git', 'hooks', 'pre-push'))
+        assert goalrun.scope_problem(['.'], tmp) is None
+
+
+def test_manual_scope_hashes_a_nested_testcases_folder_that_is_work():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'assets', '.testcases'))
+        f = os.path.join(tmp, 'assets', '.testcases', 'payload.json')
+        open(f, 'w').write('a')
+        before = goalrun.scope_hash(['assets'], tmp)
+        open(f, 'w').write('b')
+        assert goalrun.scope_hash(['assets'], tmp) != before
+
+
+def test_manual_scope_must_stay_inside_the_tree_and_off_symlinks():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'docs'))
+        open(os.path.join(tmp, 'docs', 'a.md'), 'w').write('a\n')
+        os.symlink('docs/a.md', os.path.join(tmp, 'link.md'))
+        os.symlink('docs', os.path.join(tmp, 'docs', 'loop'))
+        p = os.path.join(tmp, 'signoff.tsv')
+        here = os.getcwd()
+        os.chdir(tmp)
+        try:
+            os.symlink('docs', os.path.join(tmp, 'alias'))
+            for scope in ('../outside', '/etc', 'link.md', 'docs', 'alias/a.md', 'missing.md'):
+                row = goalrun.Row('UI', 'x', f'MANUAL:tuananh @ {scope}', '', '')
+                try:
+                    goalrun.sign([row], 'UI', 'tuananh', 'viewed', path=p)
+                except goalrun.Misuse as e:
+                    assert any(w in str(e) for w in ('outside the tree', 'symlink', 'does not exist')), e
+                else:
+                    raise AssertionError(f'signed a scope of {scope}')
+                sig = {'UI': {'who': 'tuananh', 'date': 'd', 'what_hash': goalrun.what_hash('x'),
+                              'note': '', 'scope_hash': 'whatever'}}
+                assert goalrun.decide(row, sig)[0] == 'WAIT', scope
+        finally:
+            os.chdir(here)
+
 
 if __name__ == '__main__':
     failures = 0

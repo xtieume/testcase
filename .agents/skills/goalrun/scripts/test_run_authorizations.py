@@ -8,6 +8,8 @@ import unittest
 
 SCRIPT = Path(__file__).with_name('goalrun.py')
 OLD_WAIVER = '# verify-ok: REQ-A — test-first, seen red on 2026-10-03\n'
+# a red that reads as a test failing (AssertionError), the only red a waiver accepts
+RED_UNTIL_GREEN = 'python3 -c "import os; assert os.path.exists(\'green.txt\')"'
 FRESH_WAIVER = '# verify-ok: REQ-A — test-first, seen red on 2026-10-04 for revised check\n'
 
 
@@ -17,6 +19,8 @@ class RunAuthorizationTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / 'feature.txt').write_text('old\n')
+        (self.root / 'green.txt').write_text('')
+        self.witnessed = set()
 
     def cli(self, *args, code=0):
         out = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.root,
@@ -31,7 +35,7 @@ class RunAuthorizationTests(unittest.TestCase):
     def folder(self, run='export'):
         return self.root / '.testcases/runs' / run / 'goalrun'
 
-    def ledger(self, folder=None, what='Exports CSV', check='true', brk='', waiver=OLD_WAIVER):
+    def ledger(self, folder=None, what='Exports CSV', check=RED_UNTIL_GREEN, brk='', waiver=OLD_WAIVER):
         folder = folder or self.folder()
         (folder / 'ledger.tsv').write_text(f'REQ-A\t{what}\t{check}\t-\t{brk}\n' + waiver)
         (folder / 'reqs.txt').write_text('REQ-A\n')
@@ -40,6 +44,18 @@ class RunAuthorizationTests(unittest.TestCase):
         return json.loads(self.cli('inspect', run).stdout)
 
     def verify(self, token, code=0, run='export'):
+        # a test-first waiver in a named run stands on a red the journal saw: watch the
+        # default check go red once per revision of the row, the way a test written before its
+        # code does: a red seen before the row changed belongs to the old row
+        ledger = self.folder(run) / 'ledger.tsv'
+        key = (run, ledger.read_text() if ledger.exists() else '')
+        if key not in self.witnessed and RED_UNTIL_GREEN in key[1]:
+            (self.root / 'green.txt').unlink(missing_ok=True)
+            # not asserted: a test expecting the run itself to be refused sees it refused here too
+            subprocess.run([sys.executable, str(SCRIPT), '--run', run, '--token', token, '--only', 'REQ-A'],
+                           cwd=self.root, capture_output=True, timeout=15)
+            (self.root / 'green.txt').write_text('')
+            self.witnessed.add(key)
         return self.cli('--run', run, '--token', token, '--verify', code=code)
 
     def test_current_manual_owner_must_sign_before_whole_verification(self):

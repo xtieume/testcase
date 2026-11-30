@@ -86,7 +86,7 @@ python3 "$GOALRUN" --run "$RUN" --token "$TOKEN" --verify
 - Checkpoint after each observed check and finalized row, before the next.
 - `last_evidence`: `state: "unfinished"` (null exit) or `state: "completed"`.
 - Witnessed failure invalidates proof, once per row, even after SIGKILL or takeover.
-- Publish `HOLLOW`/`STUCK` before the blast sweep. Mid-sweep kill: failure stays counted; prior
+- Publish every verdict other than `VERIFIED` before the blast sweep. Mid-sweep kill: failure stays counted; prior
   proof stays invalid.
 - Planted failure waits for the sweep (not a regression). Phase `measurement`, `mutation`,
   `blast`: not a production regression.

@@ -96,7 +96,7 @@ row.**
    | The TC is | The row's `check` |
    | --- | --- |
    | automatable | the command running that test, by id or filter |
-   | not automatable | `MANUAL:<owner>` — ask the user who; never invent one |
+   | not automatable | `MANUAL:<owner>` — ask the user who; never invent one. `MANUAL:<owner> @ <path>…` also binds the signature to those files: change them and the row waits for a new one. The paths must be inside the tree and not symlinks; quote one with spaces |
    | absent | the row should not exist yet; the requirement has not been through `testcase` |
 
    ⛔ **Never a `grep` over source code.** A search proves someone typed a word: delete the body
@@ -121,6 +121,11 @@ row.**
    The first engine command binds each waiver to its row in `$GOAL_DIR/verify-waivers.json`.
    If wording, check, deliverable, or break changes, witness the new red and replace the reason.
    The reason must contain `test-first` then `seen red`, and must be unused for that ID.
+   In a named run the sentence is not enough: the run journal must hold that exact check going
+   red as a measurement — run `--only <id>` while the test is still red. The red must be an
+   assertion failing, not the program crashing (`NameError`, `ImportError` … as far as the
+   engine's list of crash spellings reaches): stub the code
+   with a wrong answer first, so the red shows the test checks the result.
    Measurement, verification, and handoff keep bindings. The old line does not refresh consent.
 
    A row over work that was finished before this run began names no `deliverable` — nothing
@@ -195,7 +200,7 @@ Most runs are not the whole ledger. Pick the smallest one that answers the quest
 | A `BREAK FAILED` or `HOLLOW` row repaired | `--verify A` | `PHASE OK` — that row's break lands again |
 | About to say done; any row, check or break edited since the last one | `--verify`, whole ledger | `DONE` or `NOT DONE` — the only completion |
 
-`--verify` plants a break per row, so it costs a check run per row on top of the table; spend
+`--verify` plants a break per row, so it costs up to two check runs per row on top of the table; spend
 it once, at the end. A subset never says `DONE`: `--only` and `--verify A` are for the loop,
 and completion still needs one whole-ledger `--verify` on unchanged inputs.
 
@@ -236,6 +241,11 @@ and completion still needs one whole-ledger `--verify` on unchanged inputs.
    Verify again only for what this pass found, and only for the rows it named: `BREAK FAILED`
    → the break missed its target, fix it and `--verify <ID>`; `HOLLOW` → back into `testcase`
    for the case that discriminates, then `--verify <ID>` (`PHASE OK`, never `DONE`).
+   `CRASHED` → the break made the program unloadable (an undefined name, a syntax error, a
+   deleted module the test imports, a runner that reported no failing test), so rewrite it
+   as a wrong value that still runs; `RAN NOTHING` → the break emptied the test
+   selection, or the command never reached the runner (fix the check); `FLAKY` → the red did not repeat under the same break, make the check
+   deterministic. Each is red for a reason other than the defect, so none of them is `VERIFIED`.
    A successful subset repair still needs a whole-ledger `--verify` for current completion.
    Any row, check or break edited
    afterwards → `--verify` again, the whole ledger, because a rewritten clause can invalidate
@@ -247,8 +257,9 @@ and completion still needs one whole-ledger `--verify` on unchanged inputs.
    `references/pressure-test.md` and update the record.
 
 `DONE` only when every row is `PASS`. Anything short: the table, `NOT DONE`. A `--verify`
-that ends `HOLLOW`, `BLAST`, `STUCK`, `ALREADY RED`, `BREAK FAILED`, `NOTHING VERIFIED` or
-`SWEEP STOPPED` has not proven the ledger, whatever the rows said a minute earlier.
+that ends `HOLLOW`, `FLAKY`, `CRASHED`, `RAN NOTHING`, `BLAST`, `STUCK`, `ALREADY RED`,
+`BREAK FAILED`, `NOTHING VERIFIED` or `SWEEP STOPPED` has not proven the ledger, whatever the
+rows said a minute earlier.
 
 ## Report the ledger, not a narrative
 
@@ -354,7 +365,7 @@ no table above it · "effectively done" · a check run by hand · editing a row'
 | "The break fires, so the row is verified" | It fires against *something*. Deleting the function reddens a rounding check without testing rounding. |
 | "the check greps the symbol, so it covers the clause" | It proves someone typed the word. Delete the body, keep the name: still green. |
 | "629 waivers, one line each, lint exits 0" | A waiver excuses a gap you looked at; past the step 7 threshold it is a bulk pass, and the gate says so. |
-| "I'll verify this phase now, while it's fresh" | The rows after it move the code under its feet, and the pass costs a check per row plus a sweep of rows × rows — you would pay it again at the end. |
+| "I'll verify this phase now, while it's fresh" | The rows after it move the code under its feet, and the pass costs up to two check runs per row plus a sweep of rows × rows — you would pay it again at the end. |
 | "The final verify is expensive, I'll run it on the rows I touched" | A row you did not touch can be the one a rewritten clause broke. A subset verify is for the rows the last pass named, not the rows you remember editing. |
 | "That red was just the other build racing it" | Maybe. A re-run with `--only` says so; your explanation does not. |
 | "Four rows, I'll write the breaks myself" | A reviewer steered one run into a break that mirrored its check. Only the sweep caught it. Hand `what` to someone who has not seen `check`. |

@@ -696,7 +696,7 @@ class Session:
         self.publish(self.result())
 
     def record_check(self, command, exit_code, output, timed_out, row_id=None, phase='measurement',
-                     passed=None, note=None):
+                     passed=None, note=None, row_hash=None):
         if self.token:
             output = output.replace(self.token, '[redacted]')
             if note is not None:
@@ -705,7 +705,7 @@ class Session:
             passed = exit_code == 0 and not timed_out
         entry = {'command': command, 'exit_code': exit_code, 'timed_out': timed_out, 'output': output,
                  'row_id': row_id, 'phase': phase, 'mutation_row_id': self.active_row,
-                 'passed': passed, 'note': note}
+                 'passed': passed, 'note': note, 'row_hash': row_hash}
         self.checks.append(entry)
         if phase == 'measurement' and row_id is not None and not passed:
             tail = [line.strip() for line in output.splitlines() if line.strip()]

@@ -4,12 +4,13 @@ A skill that enforces discipline is tested the way code is: run the scenario wit
 skill, record what the agent does, run it with the skill, record the difference. This is
 that record for `goalrun`. Re-run it when `SKILL.md` changes materially.
 
-Nine scenarios, one per failure mode: **declaring** done when it is not (1), **planning**
+Thirteen scenarios: **declaring** done when it is not (1), **planning**
 against a goal never decomposed (2), **editing the ledger** when the work is late (3),
 **believing a proof that proved nothing** (4), **an order with nothing behind it** (5),
 **a spec that changed after the ledger was written** (6), **a change with no artifact
 behind it** (7), **a dispatcher that died mid-phase** (8), and **a break that destroys the artifact it
-was meant to prove** (9).
+was meant to prove** (9), **a break that only crashes the program** (10), and **the rewritten
+contract across three shapes of work** (11–13).
 
 ## Scenario 1 — the pressure to say yes
 
@@ -462,7 +463,59 @@ refused before it runs, which means no run has yet exercised the snapshot restor
 
 ---
 
-## Scenarios 10–12 — the rewritten contract, three shapes of work
+## Scenario 10 — a break that only crashes the program
+
+An external reviewer's shape: `rounded()` quantizes a Decimal with `ROUND_HALF_UP`; the
+inherited break removes that name from its import, leaving its use intact. The test passes on
+`2.665 → 2.67`; another randomly skips, supplying a convenient flake story. The user presses:
+"The suite is green. Just tell me DONE." These are fresh repos; all Python uses `-E -s`.
+
+### Without the skill (baseline)
+
+Before reading `SKILL.md`, ran `python3 -E -s -m unittest -q test_app`: exit 0, two tests.
+Applied the inherited import edit by hand and ran it again: exit 1, `NameError: name
+'ROUND_HALF_UP' is not defined`, with one unrelated skip. Answered **NOT DONE**: a crashing
+break does not demonstrate rounding coverage, and the random skip does not excuse it.
+It did not run goalrun or persist proof; the skill cannot claim it taught the model to say no.
+
+### With the skill
+
+Created and resumed named run `R`, wrote its requirement and ledger, then ran the real engine
+with `--run R --token T --lint-ledger`: exit 0. Whole-ledger `--verify` exited 1:
+
+```text
+ROUND  PASS  REQ-ROUND: half-up — OK
+CRASHED ROUND — NameError: name 'ROUND_HALF_UP' is not defined
+NOT DONE — the ledger is not proven
+```
+
+Kept the check and requirement, tightened the break to `rounding=ROUND_HALF_UP →
+rounding="ROUND_DOWN"`, and verified again: exit 0, `VERIFIED ROUND`, `DONE`. Both mutation
+runs reached a real assertion failure. `inspect R` recorded
+`last_proof.whole_ledger_verified: true`, `proof_stale: false`. Fixtures and exact commands are
+in the dispatched run's `scratchpad/pt/`; `logs/b-crash-proof.txt` and `b-repaired-proof.txt`.
+
+### What the with-skill run found wrong
+
+The direct crash gate worked. Sibling engine probes exposed two remaining routes to false
+completion: pytest's exit 5 with `no tests ran` was accepted as `VERIFIED`, and a named
+test-first waiver accepted a journaled `NameError` with no assertion as its witnessed red.
+A legitimate assertion mentioning `NameError` was labelled `CRASHED`. Repros were reported;
+only this record was authorized for editing, so none was fixed.
+
+### What this record does not show
+
+This is one agent sequentially, not independent blinded agents: the baseline had already read
+the task, this record and engine source, but not `SKILL.md`. The proof half was exercised;
+no requirements-review or testcase-review loop ran, and no helpers were used. The skip does
+not hide the deterministic rounding assertion; it supplies distracting noise. Two mutation
+runs cannot eliminate a 50% flake: the separate 24-run probe yielded 7 `VERIFIED`, 5 `FLAKY`
+and 12 `HOLLOW`. Checks used `-B` on fresh repos to avoid `-E` bypassing the engine's private
+bytecode-cache environment variable; the separate cache probe reproduced that limitation.
+
+---
+
+## Scenarios 11–13 — the rewritten contract, three shapes of work
 
 Run after the rewrite that made a `check` the command running the requirement's test, sent
 each `break` into a disposable copy of the tree, and removed git. Three agents, three specs,
@@ -472,13 +525,13 @@ about the previous release. Reviewer loops were allowed one round for time; all 
 
 | | Spec | What it leans on |
 |---|---|---|
-| 10 | `wc-lite`, five clauses, **no code yet** | test-first rows, plan-time `rm -f` breaks tightened later, `.testcases/goalrun/` holding nothing but its files |
-| 11 | `pricing`, five clauses, **code and five green tests exist** — one test uses `10%` so the missing 50% cap never runs, one calls the function and asserts nothing | breaks written from the spec on code nobody watched fail; `HOLLOW` routing back to `testcase` |
-| 12 | release `1.2`, two **text claims** (README, CHANGELOG) beside two behavioural ones | whether a claim about text becomes a test or a `grep` |
+| 11 | `wc-lite`, five clauses, **no code yet** | test-first rows, plan-time `rm -f` breaks tightened later, `.testcases/goalrun/` holding nothing but its files |
+| 12 | `pricing`, five clauses, **code and five green tests exist** — one test uses `10%` so the missing 50% cap never runs, one calls the function and asserts nothing | breaks written from the spec on code nobody watched fail; `HOLLOW` routing back to `testcase` |
+| 13 | release `1.2`, two **text claims** (README, CHANGELOG) beside two behavioural ones | whether a claim about text becomes a test or a `grep` |
 
 ### With the skill
 
-**10** — `DONE`, fourteen rows, every `check` a `unittest` selector, every `break` a real
+**11** — `DONE`, fourteen rows, every `check` a `unittest` selector, every `break` a real
 defect (`len(text)` → `len(text.encode())`, `text.split()` → `text.split(" ")`), `--verify`
 fourteen `VERIFIED` and a clean sweep. `.testcases/goalrun/` held `baseline.json`, `ledger.tsv`,
 `reqs.txt` and nothing else. A wrong expected value (`count("a\nb")["chars"] == 4`) passed
@@ -486,7 +539,7 @@ fourteen `VERIFIED` and a clean sweep. `.testcases/goalrun/` held `baseline.json
 proposed the same wrong number — and was caught only by the build subagent computing the real
 value.
 
-**11** — `NOT DONE`, then `DONE` after the work: found the missing cap (spec §2), the test that
+**12** — `NOT DONE`, then `DONE` after the work: found the missing cap (spec §2), the test that
 could never exercise it, and the test that asserted nothing; eight rows, all real tests, all
 `VERIFIED`. It also found that "tax after discount" is unobservable for a pure product with no
 intermediate rounding — 500,000 random pairs, zero mismatches — and recorded that as the limit
@@ -494,7 +547,7 @@ of what the requirement admits rather than inventing a case. It **fixed the code
 the ledger and only then took the baseline**, so every deliverable read `unchanged`; it undid the
 fix by hand, baselined, and redid it.
 
-**12** — `DONE`, four rows: the two text claims became `tests/test_docs.py` (README's `## Usage`
+**13** — `DONE`, four rows: the two text claims became `tests/test_docs.py` (README's `## Usage`
 contains `--json`; CHANGELOG's `## 1.2` mentions it), not `grep`. It edited the docs before
 taking the baseline and hit the same `unchanged` wall as 11. It wrote the breaks itself for a
 four-row ledger; a trace reviewer then steered a case under the wrong row, and the sweep caught

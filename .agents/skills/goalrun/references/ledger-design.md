@@ -17,7 +17,7 @@ and the lint refuses `\&\&` or `\|\|` outright.
 | ------ | --- |
 | `id` | Short, stable, unique, uppercase. Names the row in `--only`, `--sign`, `--verify`. |
 | `what` | The condition in one sentence, carrying its `REQ-` id. Printed in the table; hashed into a `MANUAL` signature. |
-| `check` | The command running the test that implements this requirement's `TC-`, or `MANUAL:<owner>`. Exit 0 means the condition holds. Never empty, never a search over source code. |
+| `check` | The command running the test that implements this requirement's `TC-`, or `MANUAL:<owner>` (`MANUAL:<owner> @ <path>…` also binds the signature to those files, which must be inside the tree and not symlinks; quote a path with spaces). Exit 0 means the condition holds. Never empty, never a search over source code. |
 | `deliverable` | Optional path this row must have produced. `—`, `-` or empty means none. Not allowed on a `MANUAL` row — a row belongs to a decider or a file, not both. |
 | `break` | The edit that plants the exact defect `check` exists to catch — `path :: what it says :: what it should say`, or a bare path to delete the file. Made and put back by `--verify`. Waivable only with a reason (below). |
 
@@ -127,7 +127,7 @@ Three shapes that read as proof and are not:
 
 | Shape | What `--verify` says |
 | ----- | -------------------- |
-| Break weaker than its requirement — deleting `src/tax.py` for a rounding clause | `VERIFIED`, and the clause stays untested |
+| Break weaker than its requirement — deleting `src/tax.py` for a rounding clause | `CRASHED` when the test dies importing it; `VERIFIED` (the clause untested) when the check only opens the file |
 | Row already red before anything was planted | `ALREADY RED`, kept out of the sweep |
 | Check so broad it reddens on any defect | `BLAST` against rows shipping something else |
 
@@ -137,7 +137,8 @@ can.
 
 ## What a check costs
 
-A verify costs one check per row, and `--blast` costs one per row per row. Narrow the command
+A verify costs up to two check runs per row (`MUTATION_RUNS = 2`: a caught red must repeat; a
+first run that is not a clean red stops there), and `--blast` costs one per row per row. Narrow the command
 and both shrink: one test project rather than the whole solution, one selector rather than the
 suite. `--verify` times every check on its first pass and prints what the proof and the sweep
 would cost before planting anything; read that line before deciding whether to pay for
@@ -198,12 +199,16 @@ command produces that answer. Laziness when you could have written the check: "t
 clean", "performance looks fine", "the migration is safe".
 
 `--sign` accepts only the named owner and stores that signer plus a hash of `what`.
-Verification needs that hash and the current `MANUAL:<owner>`; changing either returns `WAIT`
-until that owner's fresh `--sign`.
+With a scope (`@ <path>…`) it also stores a hash of those files. Verification needs the current
+`MANUAL:<owner>`, the `what` hash and, for a scoped row, the scope hash; changing any of them
+returns `WAIT` until that owner's fresh `--sign`. A signature written before the row had a scope
+covers no files, so it waits too.
 
 The lint catches: no rows; `MANUAL` without an owner; mostly-`MANUAL` ledgers; deliverables with
-no baseline; stale signatures and waivers; rows with no `break`; and, using the named run's reqs.txt,
-requirements no row measures. It does not catch a fake check or a break that cannot fire.
+no baseline; stale signatures and waivers; rows with no `break`; checks that search text instead of
+running a test; checks that cannot fail (`true`, `echo …`); a runner whose exit code a later `|`,
+`||`, `;` or `&` replaces; and, using the named run's reqs.txt, requirements no row measures. It
+does not catch a fake check or a break that cannot fire.
 
 ## Flags and exit codes
 
@@ -221,7 +226,7 @@ legacy work and does not reset its baseline.
 | Exit | Means |
 | ---- | ----- |
 | 0 | every row `PASS` (`DONE`), every chosen row `PASS` (`PHASE OK`), every break row `VERIFIED`, lint clean |
-| 1 | something `FAIL` or `WAIT`; a `HOLLOW`, `STUCK`, `ALREADY RED`, `BREAK FAILED`, `BLAST`, `NOTHING VERIFIED` or `SWEEP STOPPED` result; lint found problems |
+| 1 | something `FAIL` or `WAIT`; a `HOLLOW`, `FLAKY`, `CRASHED`, `RAN NOTHING`, `STUCK`, `ALREADY RED`, `BREAK FAILED`, `BLAST`, `NOTHING VERIFIED` or `SWEEP STOPPED` result; lint found problems |
 | 2 | misuse or broken ledger — no ledger, empty check, duplicate id, empty requirements file, `--blast` without `--verify`, unknown `--only`/`--verify` id, an argument to `--baseline`, a second `--baseline` without `--reset`, `--reset` without `--baseline`, deliverable without baseline, `MANUAL` row naming a deliverable, bad `--sign`, `--requirements` without `--lint-ledger`, another goalrun already running checks in this tree |
 
 `check` runs with the caller's shell and permissions; `break` is a guarded file edit. POSIX only (`sh -c`, process

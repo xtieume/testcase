@@ -174,6 +174,11 @@ flowchart TD
     RESULT{"What did it do?"}
     HOLLOW["HOLLOW — it passed, so every input it tries is one this defect is invisible in"]
     STUCK["STUCK — it hung, which proves nothing either way"]
+    WHY{"Why did it go red?"}
+    CRASHED["CRASHED — the program could not load, so no test judged it"]
+    RANNOTHING["RAN NOTHING — the runner ran no test"]
+    AGAIN{"Red again under the same break?"}
+    FLAKY["FLAKY — the red did not repeat"]
     VERIFIED["VERIFIED — it went red, as it must"]
     DROP["Compare current bytes, restore the original, then clear the journal"]
 
@@ -196,7 +201,12 @@ flowchart TD
     CHECK --> RESULT
     RESULT -->|"passed"| HOLLOW
     RESULT -->|"hung"| STUCK
-    RESULT -->|"failed"| VERIFIED
+    RESULT -->|"failed"| WHY
+    WHY -->|"the program crashed"| CRASHED
+    WHY -->|"no test ran"| RANNOTHING
+    WHY -->|"a test failed"| AGAIN
+    AGAIN -->|"no"| FLAKY
+    AGAIN -->|"yes"| VERIFIED
     VERIFIED --> SWEEP
     SWEEP --> SIB
     SIB -->|"same deliverable"| SHARED
@@ -205,6 +215,9 @@ flowchart TD
     VERIFIED --> DROP
     HOLLOW --> DROP
     STUCK --> DROP
+    CRASHED --> DROP
+    RANNOTHING --> DROP
+    FLAKY --> DROP
     SHARED --> DROP
     BLAST --> DROP
     BUDGET --> DROP
@@ -213,6 +226,9 @@ flowchart TD
     style SHARED fill:#d6f5dd,stroke:#2f7d4f,color:#12351f
     style HOLLOW fill:#f8d7da,stroke:#a3303b,color:#3b1015
     style STUCK fill:#f8d7da,stroke:#a3303b,color:#3b1015
+    style CRASHED fill:#f8d7da,stroke:#a3303b,color:#3b1015
+    style RANNOTHING fill:#f8d7da,stroke:#a3303b,color:#3b1015
+    style FLAKY fill:#f8d7da,stroke:#a3303b,color:#3b1015
     style BLAST fill:#f8d7da,stroke:#a3303b,color:#3b1015
     style BF fill:#f8d7da,stroke:#a3303b,color:#3b1015
     style AR fill:#f8d7da,stroke:#a3303b,color:#3b1015
@@ -224,7 +240,7 @@ A MANUAL row passes only with the current owner's signature on its current wordi
 test-first waiver is bound to its row: after the row changes, watch the revised test go red and
 write a new `test-first ... seen red ...` reason; re-verify or handoff never renews it.
 
-Verdicts are what the script observed. `HOLLOW`, `STUCK`, `BLAST`,
+Verdicts are what the script observed. `HOLLOW`, `FLAKY`, `CRASHED`, `RAN NOTHING`, `STUCK`, `BLAST`,
 `ALREADY RED`, `BREAK FAILED`, `NOTHING VERIFIED` and `SWEEP STOPPED` all exit 1: a run that
 proved nothing is not a pass.
 

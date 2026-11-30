@@ -173,6 +173,11 @@ flowchart TD
     RESULT{"Nó làm gì?"}
     HOLLOW["HOLLOW — vẫn xanh, tức mọi input nó thử đều là input mà lỗi này vô hình"]
     STUCK["STUCK — nó treo, không chứng minh được gì"]
+    WHY{"Đỏ vì sao?"}
+    CRASHED["CRASHED — chương trình không chạy nổi, chưa test nào kịp phán"]
+    RANNOTHING["RAN NOTHING — runner không chạy test nào"]
+    AGAIN{"Chạy lại cùng break, vẫn đỏ?"}
+    FLAKY["FLAKY — lần đỏ không lặp lại"]
     VERIFIED["VERIFIED — nó đỏ, đúng như phải thế"]
     DROP["Đối chiếu byte hiện tại, trả lại byte gốc, rồi xóa journal"]
 
@@ -195,7 +200,12 @@ flowchart TD
     CHECK --> RESULT
     RESULT -->|"vẫn xanh"| HOLLOW
     RESULT -->|"treo"| STUCK
-    RESULT -->|"đỏ"| VERIFIED
+    RESULT -->|"đỏ"| WHY
+    WHY -->|"chương trình sập"| CRASHED
+    WHY -->|"không test nào chạy"| RANNOTHING
+    WHY -->|"một test fail"| AGAIN
+    AGAIN -->|"không"| FLAKY
+    AGAIN -->|"có"| VERIFIED
     VERIFIED --> SWEEP
     SWEEP --> SIB
     SIB -->|"cùng deliverable"| SHARED
@@ -204,6 +214,9 @@ flowchart TD
     VERIFIED --> DROP
     HOLLOW --> DROP
     STUCK --> DROP
+    CRASHED --> DROP
+    RANNOTHING --> DROP
+    FLAKY --> DROP
     SHARED --> DROP
     BLAST --> DROP
     BUDGET --> DROP
@@ -212,6 +225,9 @@ flowchart TD
     style SHARED fill:#d6f5dd,stroke:#2f7d4f,color:#12351f
     style HOLLOW fill:#f8d7da,stroke:#a3303b,color:#3b1015
     style STUCK fill:#f8d7da,stroke:#a3303b,color:#3b1015
+    style CRASHED fill:#f8d7da,stroke:#a3303b,color:#3b1015
+    style RANNOTHING fill:#f8d7da,stroke:#a3303b,color:#3b1015
+    style FLAKY fill:#f8d7da,stroke:#a3303b,color:#3b1015
     style BLAST fill:#f8d7da,stroke:#a3303b,color:#3b1015
     style BF fill:#f8d7da,stroke:#a3303b,color:#3b1015
     style AR fill:#f8d7da,stroke:#a3303b,color:#3b1015
@@ -223,7 +239,7 @@ Row MANUAL chỉ đạt khi có chữ ký của owner hiện tại cho đúng c�
 test-first gắn với row của nó: row đổi thì phải thấy test mới chạy đỏ và ghi một lý do
 `test-first ... seen red ...` mới; verify lại hay bàn giao không làm mới waiver.
 
-Verdict là kết quả script quan sát được. `HOLLOW`, `STUCK`, `BLAST`,
+Verdict là kết quả script quan sát được. `HOLLOW`, `FLAKY`, `CRASHED`, `RAN NOTHING`, `STUCK`, `BLAST`,
 `ALREADY RED`, `BREAK FAILED`, `NOTHING VERIFIED` và `SWEEP STOPPED` đều exit 1: một lần chạy
 không chứng minh được gì thì không phải là pass.
 

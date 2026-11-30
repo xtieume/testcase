@@ -338,6 +338,15 @@ def scope_of(row):
         return [text]
 
 
+def _scope_walk(full, cwd=None, onerror=None):
+    """os.walk over a scoped folder, past git's store and the workspace's own .testcases (the
+    signoff being written): both change without the work changing. A nested .testcases is work."""
+    state = os.path.realpath(os.path.join(cwd or '.', '.testcases'))
+    for top, dirs, files in os.walk(full, onerror=onerror):
+        dirs[:] = sorted(d for d in dirs if d != '.git' and os.path.realpath(os.path.join(top, d)) != state)
+        yield top, dirs, files
+
+
 def scope_problem(paths, cwd=None):
     """Why these scope paths cannot be signed for, or None. A signature vouches for files in
     the work: a path outside the tree, or a symlink whose target can change unseen, is not one."""
@@ -353,7 +362,7 @@ def scope_problem(paths, cwd=None):
             return f'{path} is reached through a symlink; scope the real path'
         found, unreadable = [full], []
         if os.path.isdir(full) and not os.path.islink(full):
-            for top, dirs, files in os.walk(full, onerror=lambda e: unreadable.append(e.filename)):
+            for top, dirs, files in _scope_walk(full, cwd, lambda e: unreadable.append(e.filename)):
                 found += [os.path.join(top, n) for n in dirs + files]
         for f in found:
             if os.path.islink(f):
@@ -375,11 +384,8 @@ def scope_hash(paths, cwd=None):
         found = [(path, full)]
         if os.path.isdir(full) and not os.path.islink(full):
             found = []
-            for top, dirs, files in os.walk(full):
-                # everything the human named, build output included; only git's store and
-                # goalrun's own state (the signoff being written) change without the work
-                dirs[:] = sorted(d for d in dirs if d != '.git' and os.path.realpath(
-                    os.path.join(top, d)) != os.path.realpath(os.path.join(cwd or '.', '.testcases')))
+            # everything the human named, build output included
+            for top, dirs, files in _scope_walk(full, cwd):
                 found += [(os.path.relpath(os.path.join(top, n), cwd or '.'), os.path.join(top, n))
                           for n in sorted(files)]
         for relative, f in found:

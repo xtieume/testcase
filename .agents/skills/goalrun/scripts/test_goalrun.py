@@ -1678,6 +1678,15 @@ def test_verify_needs_a_test_failure_from_a_runner_not_any_red():
         assert out.returncode == 1 and 'CRASHED A' in out.stdout, out.stdout
 
 
+def test_manual_scope_over_the_root_signs_past_symlinks_in_git_and_goalrun_state():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        open(os.path.join(tmp, 'page.html'), 'w').write('a')
+        os.makedirs(os.path.join(tmp, '.git', 'hooks'))
+        os.symlink('../../page.html', os.path.join(tmp, '.git', 'hooks', 'pre-push'))
+        assert goalrun.scope_problem(['.'], tmp) is None
+
+
 def test_manual_scope_hashes_a_nested_testcases_folder_that_is_work():
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, 'assets', '.testcases'))

@@ -153,7 +153,8 @@ fi
 if running && [ "$HEADED" = 1 ] && pgrep -f -- "--user-data-dir=$PROFILE_RE .*--headless" >/dev/null; then
   echo "restarting the hidden browser in a window to sign in ..."
   pkill -f -- "$OWN" 2>/dev/null
-  for i in $(seq 1 10); do running || break; sleep 1; done
+  # the port can close before the process lets go of the profile lock: wait for both
+  for i in $(seq 1 10); do running || pgrep -f -- "$OWN" >/dev/null || break; sleep 1; done
 fi
 if running; then
   echo "CDP already listening on $PORT"

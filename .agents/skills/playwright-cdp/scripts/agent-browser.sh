@@ -62,7 +62,7 @@ browser_in() {
 # The chromium-<revision> directory a Playwright version installs into: the pin
 # names exactly one, so a leftover revision beside it is never picked by accident.
 revision_dir() {
-  PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" npx -y "playwright@$1" install --dry-run --no-shell chromium 2>/dev/null |
+  PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" npx -y --fetch-timeout=20000 --fetch-retries=1 "playwright@$1" install --dry-run --no-shell chromium 2>/dev/null |
     sed -n 's/^ *Install location: *\(.*\/chromium-[0-9][0-9]*\)$/\1/p' | head -1
 }
 
@@ -85,7 +85,9 @@ ensure_browser() {
     mkdir -p "$BROWSERS"
     if [ -f "$SEED/INSTALLATION_COMPLETE" ]; then
       echo "copying $(basename "$DIR") from $SHARED_CACHE into $BROWSERS ..."
-      rm -rf "$DIR" && cp -Rp "$SEED" "$DIR"
+      rm -rf "$DIR"
+      cp -Rp "$SEED" "$DIR" && [ -f "$DIR/INSTALLATION_COMPLETE" ] || {
+        rm -rf "$DIR"; echo "copy from $SHARED_CACHE failed; re-run to download instead." >&2; exit 1; }
     else
       echo "installing Chrome for Testing (playwright@$1) into $BROWSERS ..."
       # npx prints a "project dependencies" warning here; it does not apply to this install
@@ -117,17 +119,26 @@ if [ "$UPGRADE" = 1 ]; then
     echo "already at playwright@$PIN"; exit 0
   fi
   echo "upgrading playwright@$PIN -> playwright@$LATEST"
+  OLD_BIN="$REC_BIN"
   ensure_browser "$LATEST"
   # keep only the revision the pin now names
   for old in "$BROWSERS"/chromium-* "$BROWSERS"/chromium_headless_shell-*; do
     [ -e "$old" ] && [ "$old" != "$DIR" ] && rm -rf "$old"
   done
-  echo "upgraded to playwright@$LATEST. The new browser may not read the old cookies:"
-  echo "if an extract lands on a login screen, run $0 --headed and sign in again."
+  echo "upgraded to playwright@$LATEST."
+  [ "$BIN" = "$OLD_BIN" ] && exit 0      # same Chromium as before: the cookies are untouched
+  echo "The new browser may not read the old cookies: if an extract lands on a login screen,"
+  echo "run $0 --headed and sign in again."
   exit 0
 fi
 
-# a browser already serving the port needs nothing resolved, installed or online
+# a browser already serving the port needs nothing resolved, installed or online. --headed
+# is asked for to sign in, which a hidden browser cannot show: restart it in a window
+if running && [ "$HEADED" = 1 ] && pgrep -f -- "--user-data-dir=$PROFILE.*--headless" >/dev/null; then
+  echo "restarting the hidden browser in a window to sign in ..."
+  pkill -f -- "--user-data-dir=$PROFILE" 2>/dev/null
+  for i in $(seq 1 10); do running || break; sleep 1; done
+fi
 if running; then
   echo "CDP already listening on $PORT"
   exit 0
@@ -159,7 +170,11 @@ VERSION_CHANGED=0
 NEWEST=$(printf '%s\n%s\n' "$LAST" "$NOW" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)
 if [ "$VERSION_CHANGED" = 1 ] && [ "$NEWEST" = "$LAST" ]; then
   echo "profile $PROFILE was last opened by Chromium $LAST, newer than this browser ($NOW)." >&2
-  echo "opening it with an older one loses the logins: run $0 --upgrade, or set CDP_BROWSER_BIN to a browser at least that new." >&2
+  if [ -n "${CDP_BROWSER_BIN:-}" ]; then
+    echo "opening it with an older one loses the logins: point CDP_BROWSER_BIN at a browser at least that new, or unset it and run $0 --upgrade." >&2
+  else
+    echo "opening it with an older one loses the logins: run $0 --upgrade." >&2
+  fi
   exit 1
 fi
 

@@ -56,7 +56,7 @@ It launches its own Chrome for Testing against its own profile, so **the everyda
 
 | Need | Command |
 |---|---|
-| Sign in again (session expired, an extract hits the login screen) | `scripts/agent-browser.sh --headed` |
+| Sign in again (session expired, an extract hits the login screen) | `scripts/agent-browser.sh --headed` (restarts a hidden browser in a window) |
 | Move to the latest browser (needs `npm` and the network; may need a re-login) | `scripts/agent-browser.sh --stop && scripts/agent-browser.sh --upgrade` |
 | Stop it | `scripts/agent-browser.sh --stop` |
 | Throw the profile away (loses the login) | `scripts/agent-browser.sh --reset` |

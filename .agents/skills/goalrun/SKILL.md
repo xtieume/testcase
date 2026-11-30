@@ -122,7 +122,9 @@ row.**
    If wording, check, deliverable, or break changes, witness the new red and replace the reason.
    The reason must contain `test-first` then `seen red`, and must be unused for that ID.
    In a named run the sentence is not enough: the run journal must hold that exact check going
-   red as a measurement — run `--only <id>` while the test is still red, before the code exists.
+   red as a measurement — run `--only <id>` while the test is still red. The red must be an
+   assertion failing, not the program crashing (`NameError`, `ImportError` …): stub the code
+   with a wrong answer first, so the red shows the test checks the result.
    Measurement, verification, and handoff keep bindings. The old line does not refresh consent.
 
    A row over work that was finished before this run began names no `deliverable` — nothing

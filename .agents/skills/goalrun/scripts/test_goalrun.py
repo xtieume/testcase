@@ -1428,11 +1428,34 @@ def test_named_test_first_waiver_needs_a_witnessed_red_in_the_journal():
             json.dump({**entry, 'command': 'pytest -q'}, open(os.path.join(evidence, 'b-check-1.json'), 'w'))
             assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
                 'a red of another command is not this check going red'
-            json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x'},
+            json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
+                       'output': "E   NameError: name 'first' is not defined"},
                       open(os.path.join(evidence, 'c-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a test that crashed never reached its assertion: that red proves nothing'
+            json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
+                       'output': 'E   assert 2 == 1'},
+                      open(os.path.join(evidence, 'd-check-1.json'), 'w'))
             assert 'FIRST' in goalrun.authorized_waivers(path, rows)['verify-ok']
         finally:
             goalrun.SESSION = None
+
+
+def test_run_check_flags_a_runner_that_ran_no_test_even_when_it_exits_nonzero():
+    # pytest exits 5 when its filter matched nothing: red, but no test went red
+    ok, note, _ = goalrun.run_check("echo 'no tests ran in 0.01s'; exit 5; pytest -q -k nothing")
+    assert not ok and note.startswith(goalrun.RAN_NOTHING), note
+
+
+def test_crash_pattern_reads_the_exception_line_not_an_assertion_message():
+    for crash in ("NameError: name 'x' is not defined", "E   NameError: name 'x' is not defined",
+                  "ImportError while importing test module '/t/test_a.py'",
+                  "E   ModuleNotFoundError: No module named 'app'",
+                  "_____ ERROR collecting test_a.py _____", "ReferenceError: foo is not defined"):
+        assert goalrun.CRASH_RE.search(crash), crash
+    for fine in ('AssertionError: 2 != 1 : NameError is a string, not an exception',
+                 "E   assert 'ImportError' == 'ok'"):
+        assert not goalrun.CRASH_RE.search(fine), fine
 
 
 # ---- lint: checks that cannot fail, or whose failure is swallowed -------------------

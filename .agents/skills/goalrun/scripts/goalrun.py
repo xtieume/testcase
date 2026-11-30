@@ -73,8 +73,11 @@ RUNNER_RE = re.compile(r'\b(pytest|unittest|jest|vitest|mocha|rspec|phpunit|go\s
                        r'make\s+test|tox|nox)\b(?![.\w/-])')
 # what a program that never got to run its tests says: the break made it unloadable rather than
 # wrong. Read only under an edit break — a deleting break is meant to make the import fail
-CRASH_RE = re.compile(r'\b(NameError|ImportError|ModuleNotFoundError|SyntaxError|IndentationError|'
-                      r'TabError|ReferenceError: \S+ is not defined|Cannot find module|'
+# Python's exception names count only where a traceback or pytest's `E` puts them, at the start
+# of a line: an assertion message that merely mentions `NameError` is a test failing, not a crash
+CRASH_RE = re.compile(r'^\s*(?:E\s+)?(?:NameError|ImportError|ModuleNotFoundError|SyntaxError|'
+                      r'IndentationError|TabError)\b|'
+                      r'\b(?:ReferenceError: \S+ is not defined|Cannot find module|'
                       r'error TS\d+|error CS\d+|error\[E\d+\]|cannot find symbol|'
                       r'ERROR collecting)|^\S+\.go:\d+:\d+: undefined: ', re.MULTILINE)
 # notes run_check writes when a check ran nothing; a red of that kind is not a test going red
@@ -233,7 +236,9 @@ def authorized_waivers(path, rows=None):
 
 def witnessed_red(row):
     """In a named run, a test-first waiver stands on a red the run journal saw: this row's
-    exact check, as a measurement, failing a test rather than timing out or running none.
+    exact check, as a measurement, failing a test rather than timing out, running none or
+    crashing before any assertion ran — a test that only calls the code goes red on a NameError
+    and green on any wrong answer.
     A legacy run keeps no journal, and there the waiver's sentence is all there is."""
     evidence = getattr(SESSION, 'evidence_dir', None)
     if evidence is None:
@@ -248,7 +253,8 @@ def witnessed_red(row):
             continue
         if isinstance(e, dict) and e.get('row_id') == row.id and e.get('command') == row.check \
                 and e.get('phase') == 'measurement' and e.get('passed') is False \
-                and not e.get('timed_out') and not str(e.get('note') or '').startswith(RAN_NOTHING):
+                and not e.get('timed_out') and not str(e.get('note') or '').startswith(RAN_NOTHING) \
+                and not CRASH_RE.search(str(e.get('output') or '')):
             return True
     return False
 
@@ -405,14 +411,16 @@ def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement', det
         text = out.read().decode('utf-8', errors='replace')
     detail['text'] = text
     ok, note = code == 0, None
-    if code == 0 and RUNNER_RE.search(cmd):
+    if RUNNER_RE.search(cmd):
         # a runner that ran anything says so. Silence with exit 0 means the command never
         # reached it — one ledger carried `cd dir \&\& dotnet test ...`, and `sh -c` ran the
         # `cd` with two stray arguments, exit 0, and never called dotnet
-        if not text.strip():
+        if code == 0 and not text.strip():
             ok, note = False, ('the test runner printed nothing — the command never reached it; '
                                'a stray backslash before && or || in the ledger is the usual cause')
         else:
+            # read on a red too: pytest exits 5 when its filter matched nothing, and that red
+            # under a break is no test catching it
             marker = _zero_tests_matched(text)
             if marker:
                 ok, note = False, (f'ran no test ({marker}) — the filter matched nothing, or every '
@@ -733,7 +741,8 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
                         f'`# verify-ok: <id> — <reason>` — legitimate when this is test-first '
                         f'and its red phase was already witnessed. In a named run the waiver '
                         f'counts only once the run journal holds that check going red: run '
-                        f'`--only <id>` while the test is still red')
+                        f'`--only <id>` while a stub makes its assertion fail (a crash such '
+                        f'as NameError is not counted)')
     # `\&\&` in a TSV cell is shell escaping that leaked from the heredoc or printf that wrote
     # the row: `sh -c` turns it into a literal `&` argument, the first command runs alone and
     # exits 0, and the runner after it never runs. Nothing legitimate spells && that way

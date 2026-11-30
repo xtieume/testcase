@@ -238,25 +238,27 @@ def authorized_waivers(path, rows=None):
     rows = load(path) if rows is None else rows
     _, data = _waiver_bindings(path)
     out = waivers(path)
+    seen = witnessed_reds()
     for row in rows:
         if row.id not in out['verify-ok'] or row.brk or row.check.startswith('MANUAL:'):
             continue
         prior = data['bindings'].get(row.id)
         if prior is None or prior['row_hash'] != waiver_hash(row) or \
-                prior['reason'] != out['verify-ok'][row.id] or not witnessed_red(row):
+                prior['reason'] != out['verify-ok'][row.id] or not witnessed_red(row, seen):
             del out['verify-ok'][row.id]
     return out
 
 
-def witnessed_red(row):
-    """In a named run, a test-first waiver stands on a red the run journal saw: this row's
-    exact check, as a measurement, failing a test rather than timing out, running none or
-    crashing before any assertion ran — a test that only calls the code goes red on a NameError
-    and green on any wrong answer.
-    A legacy run keeps no journal, and there the waiver's sentence is all there is."""
+def witnessed_reds():
+    """{(row id, row hash)} of every red the run journal saw that a test-first waiver can stand
+    on: a measurement, failing a test rather than timing out, running none or crashing before
+    any assertion ran (a test that only calls the code goes red on a NameError and green on any
+    wrong answer). Read once per authorization pass: the journal grows with every check.
+    None in a legacy run, which keeps no journal; there the waiver's sentence is all there is."""
     evidence = getattr(SESSION, 'evidence_dir', None)
     if evidence is None:
-        return True
+        return None
+    seen = set()
     for name in os.listdir(evidence) if os.path.isdir(evidence) else ():
         if '-check-' not in name or not name.endswith('.json'):
             continue
@@ -265,14 +267,18 @@ def witnessed_red(row):
                 e = json.load(f)
         except (OSError, ValueError):
             continue
-        if isinstance(e, dict) and e.get('row_id') == row.id and e.get('row_hash') == waiver_hash(row) \
-                and e.get('phase') == 'measurement' and e.get('passed') is False \
+        output = str(e.get('output') or '') if isinstance(e, dict) else ''
+        if isinstance(e, dict) and e.get('phase') == 'measurement' and e.get('passed') is False \
                 and not e.get('timed_out') and e.get('note') != 'interrupted' \
                 and not str(e.get('note') or '').startswith(RAN_NOTHING) \
-                and not CRASH_RE.search(str(e.get('output') or '')) \
-                and TEST_FAILED_RE.search(str(e.get('output') or '')):
-            return True
-    return False
+                and not CRASH_RE.search(output) and TEST_FAILED_RE.search(output):
+            seen.add((e.get('row_id'), e.get('row_hash')))
+    return seen
+
+
+def witnessed_red(row, seen=None):
+    seen = witnessed_reds() if seen is None else seen
+    return seen is None or (row.id, waiver_hash(row)) in seen
 
 
 def read_requirements(path):
@@ -372,7 +378,8 @@ def scope_hash(paths, cwd=None):
             for top, dirs, files in os.walk(full):
                 # everything the human named, build output included; only git's store and
                 # goalrun's own state (the signoff being written) change without the work
-                dirs[:] = sorted(d for d in dirs if d not in ('.git', '.testcases'))
+                dirs[:] = sorted(d for d in dirs if d != '.git' and os.path.realpath(
+                    os.path.join(top, d)) != os.path.realpath(os.path.join(cwd or '.', '.testcases')))
                 found += [(os.path.relpath(os.path.join(top, n), cwd or '.'), os.path.join(top, n))
                           for n in sorted(files)]
         for relative, f in found:
@@ -894,7 +901,8 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
         problems.append(f'rows {", ".join(swallowed)} hand the exit code to a later command '
                         f'(`|`, `||`, `;` or `&` after the test runner) — the shell keeps the '
                         f'last exit code, so a red test reads as PASS; end the check with the '
-                        f'runner, or for a pipe start it with `set -o pipefail;`')
+                        f'runner, or for a pipe run it under bash: `bash -o pipefail -c \'...\'` '
+                        f'(`/bin/sh` may be dash, which has no pipefail)')
     ids = {r.id for r in rows}
     for sid in (signatures or {}):
         if sid not in ids:
@@ -1172,6 +1180,11 @@ def misfire(row, note, text):
     if crash:
         line = text[text.rfind('\n', 0, crash.start()) + 1:].split('\n', 1)[0].strip()
         return 'CRASHED', line[:96]
+    # a runner says when a test failed; a runner red without that never reached a test (a
+    # compile error in a spelling CRASH_RE lacks). A non-runner check (`test -f`) has no such
+    # report, so only the crash spellings above apply to it
+    if RUNNER_RE.search(row.check) and not TEST_FAILED_RE.search(text):
+        return 'CRASHED', f'no test reported a failure — {note}'[:96]
     return 'VERIFIED', note
 
 

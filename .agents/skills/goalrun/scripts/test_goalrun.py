@@ -1664,6 +1664,30 @@ def test_manual_scope_rejects_an_empty_marker_unreadable_files_and_takes_any_nam
         goalrun.scope_hash(['d'], tmp)          # a name that is not UTF-8 hashes, not crashes
 
 
+def test_verify_needs_a_test_failure_from_a_runner_not_any_red():
+    """A runner that dies before any test ran (a compile error in any spelling) has caught
+    nothing: under a break, a runner's red counts only when it reports a failing test."""
+    with tempfile.TemporaryDirectory() as tmp:
+        make_tree(tmp)
+        open(os.path.join(tmp, 'mvn'), 'w').write(
+            '#!/bin/sh\ngrep -q new old.txt && { echo "[ERROR] Foo.java:[7,21] incompatible types"; '
+            'echo "BUILD FAILURE"; exit 1; }\necho "Tests run: 1, Failures: 0"\n')
+        os.chmod(os.path.join(tmp, 'mvn'), 0o755)
+        ledger(tmp, 'A\tx\t./mvn test\t—\told.txt :: old :: new\n')
+        out = run_cli(tmp, '--verify')
+        assert out.returncode == 1 and 'CRASHED A' in out.stdout, out.stdout
+
+
+def test_manual_scope_hashes_a_nested_testcases_folder_that_is_work():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'assets', '.testcases'))
+        f = os.path.join(tmp, 'assets', '.testcases', 'payload.json')
+        open(f, 'w').write('a')
+        before = goalrun.scope_hash(['assets'], tmp)
+        open(f, 'w').write('b')
+        assert goalrun.scope_hash(['assets'], tmp) != before
+
+
 def test_manual_scope_must_stay_inside_the_tree_and_off_symlinks():
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, 'docs'))

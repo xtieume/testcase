@@ -242,7 +242,8 @@ and completion still needs one whole-ledger `--verify` on unchanged inputs.
    → the break missed its target, fix it and `--verify <ID>`; `HOLLOW` → back into `testcase`
    for the case that discriminates, then `--verify <ID>` (`PHASE OK`, never `DONE`).
    `CRASHED` → the break made the program unloadable (an undefined name, a syntax error, a
-   deleted module the test imports), so rewrite it as a wrong value that still runs; `RAN NOTHING` → the break emptied the test
+   deleted module the test imports, a runner that reported no failing test), so rewrite it
+   as a wrong value that still runs; `RAN NOTHING` → the break emptied the test
    selection, or the command never reached the runner (fix the check); `FLAKY` → the red did not repeat under the same break, make the check
    deterministic. Each is red for a reason other than the defect, so none of them is `VERIFIED`.
    A successful subset repair still needs a whole-ledger `--verify` for current completion.

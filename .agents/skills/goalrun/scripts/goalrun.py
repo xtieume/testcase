@@ -87,6 +87,11 @@ CRASH_RE = re.compile(r'^\s*(?:E\s+)?(?:NameError|ImportError|ModuleNotFoundErro
                       r'^\s*(?:ReferenceError: \S+ is not defined|Cannot find module|error\[E\d+\])|'
                       r'^\S+(?:\(\d+,\d+\):|:\d+:\d+ -|:\d+:(?:\d+:)?)\s*error(?: (?:TS|CS)\d+|: cannot find symbol)|'
                       r'^_+ ERROR collecting |^\S+\.go:\d+:\d+: undefined: ', re.MULTILINE)
+# what a runner prints when a test it ran failed. ponytail: spellings, like CRASH_RE; a red that
+# shows none of them (a `cd` that failed, a missing binary) is not a test that went red
+TEST_FAILED_RE = re.compile(r'(?<!\d)[1-9]\d*\s+(failed|failing|failures?)\b|\bFAILED\b|'
+                            r'AssertionError|^E\s+assert\b|failures=[1-9]|\bnot ok \d|'
+                            r'Tests?:\s+[1-9]\d* failed|--- FAIL:|✕|✗|Failed:\s*[1-9]', re.M)
 # notes run_check writes when a check ran nothing; a red of that kind is not a test going red
 RAN_NOTHING = ('the test runner printed nothing', 'ran no test (')
 
@@ -262,7 +267,8 @@ def witnessed_red(row):
                 and e.get('phase') == 'measurement' and e.get('passed') is False \
                 and not e.get('timed_out') and e.get('note') != 'interrupted' \
                 and not str(e.get('note') or '').startswith(RAN_NOTHING) \
-                and not CRASH_RE.search(str(e.get('output') or '')):
+                and not CRASH_RE.search(str(e.get('output') or '')) \
+                and TEST_FAILED_RE.search(str(e.get('output') or '')):
             return True
     return False
 
@@ -332,7 +338,9 @@ def scope_hash(paths, cwd=None):
         if os.path.isdir(full) and not os.path.islink(full):
             found = []
             for top, dirs, files in os.walk(full):
-                dirs[:] = sorted(d for d in dirs if d not in BASELINE_SKIP)
+                # everything the human named, build output included; only git's own store
+                # changes under a signature without the work changing
+                dirs[:] = sorted(d for d in dirs if d != '.git')
                 found += [(os.path.relpath(os.path.join(top, n), cwd or '.'), os.path.join(top, n))
                           for n in sorted(files)]
         for relative, f in found:
@@ -362,9 +370,11 @@ def _zero_tests_matched(text):
     The numeric ones guard against a digit right before the `0` (`10 tests` must not match
     `0 tests`), since a plain substring search would."""
     low = text.lower()
+    # at the start of a line, past the runner's rules (`=== no tests ran ===`): the code under
+    # test may print the same words, and only the runner's own summary says nothing ran
     for marker in ('no tests ran', 'no test matches', 'collected 0 items', 'no tests found',
                    'no tests were found', 'no test files found'):
-        if marker in low:
+        if re.search(rf'^[\s=*>:-]*{marker}', low, re.M):
             return marker
     # `0 tests ran/collected/found`, never `0 tests failed`: the second is a suite that passed
     if re.search(r'(?<!\d)0\s+tests?\b(?!\s+(failed|failing|skipped|errored|errors?|pending))', low):
@@ -839,6 +849,8 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
     for r in rows:
         m = RUNNER_RE.search(r.check)
         rest = re.sub(r"'[^']*'|\"[^\"]*\"|\d*>&\d*-?|&>>?", '', r.check[m.end():]) if m else ''
+        # `pytest; exit $?` and `pytest; rc=$?; cleanup; exit $rc` keep the runner's status
+        rest = re.sub(r'\s*;\s*(exit\s+\$\?|\w+=\$\?\s*;.*exit\s+"?\$\w+"?)\s*$', '', rest)
         if '||' in rest or re.search(r';|(?<!&)&(?!&)', rest) or \
                 (re.search(r'(?<!\|)\|(?!\|)', rest) and 'pipefail' not in r.check):
             swallowed.append(r.id)

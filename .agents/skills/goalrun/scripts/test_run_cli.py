@@ -674,7 +674,7 @@ with store.lock('export'), run_cli.workspace_lock(goalrun) as lock:
 
     def test_waived_test_first_goal_can_complete_but_unwaived_goal_cannot(self):
         token = self.init()
-        self.ledger(command='test -f green.txt')
+        self.ledger(command='python3 -c "import os; assert os.path.exists(\'green.txt\')"')
         (self.root / 'green.txt').write_text('')
         self.cli('--run', 'export', '--token', token, '--verify', code=1)
         with (self.folder() / 'goalrun/ledger.tsv').open('a') as f:

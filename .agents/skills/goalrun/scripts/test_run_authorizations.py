@@ -8,7 +8,8 @@ import unittest
 
 SCRIPT = Path(__file__).with_name('goalrun.py')
 OLD_WAIVER = '# verify-ok: REQ-A — test-first, seen red on 2026-10-03\n'
-RED_UNTIL_GREEN = 'test -f green.txt'
+# a red that reads as a test failing (AssertionError), the only red a waiver accepts
+RED_UNTIL_GREEN = 'python3 -c "import os; assert os.path.exists(\'green.txt\')"'
 FRESH_WAIVER = '# verify-ok: REQ-A — test-first, seen red on 2026-10-04 for revised check\n'
 
 

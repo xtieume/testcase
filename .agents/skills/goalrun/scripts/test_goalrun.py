@@ -1438,6 +1438,10 @@ def test_named_test_first_waiver_needs_a_witnessed_red_in_the_journal():
                       open(os.path.join(evidence, 'c-check-1.json'), 'w'))
             assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
                 'a test that crashed never reached its assertion: that red proves nothing'
+            json.dump({**entry, 'note': "sh: cd: can't cd to missing", 'output': "sh: cd: can't cd to missing"},
+                      open(os.path.join(evidence, 'n-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a red where no test reported a failure is not a test going red'
             json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
                        'output': 'E   assert 2 == 1', 'row_hash': 'an older revision of the row'},
                       open(os.path.join(evidence, 'o-check-1.json'), 'w'))
@@ -1449,6 +1453,13 @@ def test_named_test_first_waiver_needs_a_witnessed_red_in_the_journal():
             assert 'FIRST' in goalrun.authorized_waivers(path, rows)['verify-ok']
         finally:
             goalrun.SESSION = None
+
+
+def test_zero_test_summary_is_read_where_the_runner_prints_it():
+    assert goalrun._zero_tests_matched('===== no tests ran in 0.01s =====')
+    assert goalrun._zero_tests_matched('No tests found, exiting with code 1')
+    # the application under test may print the words; the runner's own summary decides
+    assert goalrun._zero_tests_matched('search page: no tests found for query\n3 passed in 0.1s') is None
 
 
 def test_a_failing_suite_with_a_skip_is_not_an_empty_one():
@@ -1490,6 +1501,7 @@ def test_lint_flags_a_runner_whose_exit_is_swallowed_by_a_pipe():
         problems = ' '.join(goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')]))
         assert 'rows A hand the exit code' in problems, (check, problems)
     for check in ('set -o pipefail; pytest -q | tee log.txt', 'pytest -q -k "a|b"',
+                  'pytest -q; exit $?', 'pytest -q; rc=$?; rm -rf tmp; exit $rc',
                   "dotnet test --filter 'A|B'", 'cd app; pytest -q', 'pytest -q && echo ok',
                   'pytest -q 2>&1', 'pytest -q >log 2>&1', 'pytest -q &>log'):
         ok = goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')])
@@ -1565,6 +1577,16 @@ def test_crash_note_does_not_carry_the_writer_token():
     finally:
         goalrun.SESSION = None
         os.close(fd)
+
+
+def test_manual_scope_hashes_build_folders_it_names():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'review', 'build'))
+        f = os.path.join(tmp, 'review', 'build', 'page.html')
+        open(f, 'w').write('a')
+        before = goalrun.scope_hash(['review'], tmp)
+        open(f, 'w').write('b')
+        assert goalrun.scope_hash(['review'], tmp) != before
 
 
 def test_manual_scope_must_stay_inside_the_tree_and_off_symlinks():

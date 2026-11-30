@@ -34,14 +34,20 @@ else
   PROFILE="$HOME_DIR/profile"
 fi
 # this profile's browser and no other: a sibling like profile2 shares the prefix
-OWN="--user-data-dir=$PROFILE( |\$)"
+# pgrep reads an extended regex: escape the path, which may hold ( [ + and the like
+PROFILE_RE=$(printf '%s' "$PROFILE" | sed 's/[][\.*^$(){}+?|]/\\&/g')
+OWN="--user-data-dir=$PROFILE_RE( |\$)"
 PORT="9222"
 HEADED="${NOTION_HEADED:-0}"
 UPGRADE=0
 
 case "${1:-}" in
   --stop)
-    pkill -f -- "$OWN" 2>/dev/null && echo "stopped" || echo "not running"
+    pkill -f -- "$OWN" 2>/dev/null || { echo "not running"; exit 0; }
+    # Chrome flushes the profile after SIGTERM: return once it is gone, so a following
+    # --upgrade or --headed does not find it still exiting
+    for i in $(seq 1 10); do pgrep -f -- "$OWN" >/dev/null || break; sleep 1; done
+    echo "stopped"
     exit 0 ;;
   --reset)
     # only for a session that went bad; it throws away the login
@@ -136,7 +142,7 @@ fi
 
 # a browser already serving the port needs nothing resolved, installed or online. --headed
 # is asked for to sign in, which a hidden browser cannot show: restart it in a window
-if running && [ "$HEADED" = 1 ] && pgrep -f -- "--user-data-dir=$PROFILE .*--headless" >/dev/null; then
+if running && [ "$HEADED" = 1 ] && pgrep -f -- "--user-data-dir=$PROFILE_RE .*--headless" >/dev/null; then
   echo "restarting the hidden browser in a window to sign in ..."
   pkill -f -- "$OWN" 2>/dev/null
   for i in $(seq 1 10); do running || break; sleep 1; done

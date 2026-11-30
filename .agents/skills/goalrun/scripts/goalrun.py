@@ -301,16 +301,31 @@ def read_requirements(path):
     return ids
 
 
+# `MANUAL:<owner>` or `MANUAL:<owner> @ <path>...`; a trailing `@` with no path still says scoped
+_MANUAL = re.compile(r'MANUAL:(.*?)(?:\s@(?:\s+(.*))?)?\s*$', re.S)
+
+
 def owner_of(row):
-    return ' '.join(row.check.partition(':')[2].partition(' @ ')[0].split())
+    m = _MANUAL.match(row.check)
+    return ' '.join(m.group(1).split()) if m else ''
+
+
+def _scope_text(row):
+    """The text after ` @ `, '' for a bare `@`, None for an unscoped row."""
+    m = _MANUAL.match(row.check) if row.check.startswith('MANUAL:') else None
+    if not m or (m.group(2) is None and not re.search(r'\s@\s*$', row.check)):
+        return None
+    return m.group(2) or ''
 
 
 def scope_of(row):
     """`MANUAL:<owner> @ <path> [<path>...]`: what the signature vouches for besides the
     wording. Change any of it and the signature no longer covers what is there."""
-    if not row.check.startswith('MANUAL:'):
+    text = _scope_text(row)
+    if text is None:
         return []
-    text = row.check.partition(':')[2].partition(' @ ')[2]
+    if not text.strip():
+        return ['']                         # `@` and nothing after it: scope_problem says so
     try:
         return shlex.split(text)            # "docs/Dark Mode.png" names one path
     except ValueError:                      # an unclosed quote: scope_problem says so
@@ -321,6 +336,8 @@ def scope_problem(paths, cwd=None):
     """Why these scope paths cannot be signed for, or None. A signature vouches for files in
     the work: a path outside the tree, or a symlink whose target can change unseen, is not one."""
     for path in paths:
+        if not path.strip():
+            return '`@` names no path; list the files the signature covers, or drop the `@`'
         if os.path.isabs(path) or os.pardir in path.split(os.sep):
             return f'{path} is outside the tree; a signature vouches for the work, not the machine'
         full = os.path.join(cwd or '.', path)
@@ -328,13 +345,18 @@ def scope_problem(paths, cwd=None):
             return f'{path} does not exist; a signature over nothing covers nothing'
         if os.path.realpath(os.path.dirname(os.path.abspath(full))) != os.path.dirname(os.path.abspath(full)):
             return f'{path} is reached through a symlink; scope the real path'
-        found = [full]
+        found, unreadable = [full], []
         if os.path.isdir(full) and not os.path.islink(full):
-            for top, dirs, files in os.walk(full):
+            for top, dirs, files in os.walk(full, onerror=lambda e: unreadable.append(e.filename)):
                 found += [os.path.join(top, n) for n in dirs + files]
         for f in found:
             if os.path.islink(f):
                 return f'{os.path.relpath(f, cwd or ".")} is a symlink; scope the file it points to'
+            if os.path.isfile(f) and not os.access(f, os.R_OK):
+                unreadable.append(f)
+        if unreadable:
+            # a file goalrun cannot read hashes to a constant: its bytes could change unseen
+            return f'{os.path.relpath(unreadable[0], cwd or ".")} cannot be read; a signature needs its bytes'
     return None
 
 
@@ -342,7 +364,7 @@ def scope_hash(paths, cwd=None):
     h = hashlib.sha256()
     for path in paths:
         # the declaration itself: `@ dir` and `@ dir/x` are two different things to sign
-        h.update(f'scope\0{path}\0{os.path.isdir(os.path.join(cwd or ".", path))}\0'.encode())
+        h.update(b'scope\0' + os.fsencode(path) + f'\0{os.path.isdir(os.path.join(cwd or ".", path))}\0'.encode())
         full = os.path.join(cwd or '.', path)
         found = [(path, full)]
         if os.path.isdir(full) and not os.path.islink(full):
@@ -359,7 +381,7 @@ def scope_hash(paths, cwd=None):
             mode = os.lstat(f).st_mode if os.path.lexists(f) else 0
             mark = (f'{_digest(f)}:{mode & 0o7777:o}' if stat.S_ISREG(mode) else _digest(f)
                     if stat.S_ISLNK(mode) else f'type:{stat.S_IFMT(mode)}')
-            h.update(f'{relative}\0{mark}\0'.encode())
+            h.update(os.fsencode(relative) + f'\0{mark}\0'.encode())
     return h.hexdigest()
 
 
@@ -864,7 +886,7 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
         m = RUNNER_RE.search(r.check)
         rest = re.sub(r"'[^']*'|\"[^\"]*\"|\d*>&\d*-?|&>>?", '', r.check[m.end():]) if m else ''
         # `pytest; exit $?` and `pytest; rc=$?; cleanup; exit $rc` keep the runner's status
-        rest = re.sub(r'\s*;\s*(exit\s+\$\?|\w+=\$\?\s*;.*exit\s+"?\$\w+"?)\s*$', '', rest)
+        rest = re.sub(r'\s*;\s*(exit\s+\$\?|(\w+)=\$\?\s*;.*exit\s+"?\$\2"?)\s*$', '', rest)
         if '||' in rest or re.search(r';|(?<!&)&(?!&)', rest) or \
                 (re.search(r'(?<!\|)\|(?!\|)', rest) and 'pipefail' not in r.check):
             swallowed.append(r.id)

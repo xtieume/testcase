@@ -1505,7 +1505,7 @@ def test_crash_pattern_reads_the_exception_line_not_an_assertion_message():
 def test_lint_flags_a_runner_whose_exit_is_swallowed_by_a_pipe():
     for check in ('pytest -q | grep -q passed', 'npm test | tee log.txt', 'pytest || true',
                   'make test; true', 'pytest -q ; echo done', 'pytest -q & wait',
-                  'pytest -q 2>&1 | tee log',
+                  'pytest -q 2>&1 | tee log', 'pytest -q; rc=$?; cleanup; exit $ret',
                   'set -o pipefail; pytest || true'):
         problems = ' '.join(goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')]))
         assert 'rows A hand the exit code' in problems, (check, problems)
@@ -1639,6 +1639,29 @@ def test_runner_and_crash_spellings_hold_at_their_edges():
     # captured application output is not the crash; the traceback's last line is
     assert not goalrun.CRASH_RE.search('NameError handled normally\nE   assert 2 == 1')
     assert goalrun.CRASH_RE.search("ImportError while importing test module '/t/test_a.py'")
+
+
+def test_manual_scope_rejects_an_empty_marker_unreadable_files_and_takes_any_name():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)             # /var is a symlink on macOS
+        for check in ('MANUAL:ann @ ', 'MANUAL:ann @'):
+            row = goalrun.Row('UI', 'x', check, '', '')
+            assert goalrun.owner_of(row) == 'ann', check
+            assert goalrun.scope_problem(goalrun.scope_of(row), tmp), check
+        os.makedirs(os.path.join(tmp, 'd'))
+        secret = os.path.join(tmp, 'd', 'secret')
+        open(secret, 'w').write('a')
+        os.chmod(secret, 0)
+        try:
+            if not os.access(secret, os.R_OK):      # root reads anything; nothing to prove there
+                assert 'cannot be read' in (goalrun.scope_problem(['d'], tmp) or '')
+        finally:
+            os.chmod(secret, 0o644)
+        try:                                    # APFS refuses a name that is not UTF-8
+            open(os.path.join(os.fsencode(tmp), b'd', b'caf\xe9'), 'wb').write(b'x')
+        except OSError:
+            return
+        goalrun.scope_hash(['d'], tmp)          # a name that is not UTF-8 hashes, not crashes
 
 
 def test_manual_scope_must_stay_inside_the_tree_and_off_symlinks():

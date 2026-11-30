@@ -16,7 +16,10 @@ HOME_DIR="${PLAYWRIGHT_CDP_HOME:-$HOME/.cache/playwright-cdp}"
 BROWSERS="$HOME_DIR/browsers"
 PIN_FILE="$HOME_DIR/playwright-version"
 RECORD="$HOME_DIR/browser"   # "<playwright version>\t<binary>" of the installed pin
-SHARED_CACHE="${PLAYWRIGHT_SHARED_CACHE:-$HOME/Library/Caches/ms-playwright}"
+# where Playwright keeps its own cache: ~/Library/Caches on macOS, ~/.cache elsewhere
+if [ "$(uname)" = Darwin ]; then SHARED_DEFAULT="$HOME/Library/Caches/ms-playwright"
+else SHARED_DEFAULT="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"; fi
+SHARED_CACHE="${PLAYWRIGHT_SHARED_CACHE:-$SHARED_DEFAULT}"
 # Playwright 1.65.1 ships Chrome for Testing 159.0.8154.6 (chromium-1255)
 DEFAULT_PIN="1.65.1"
 
@@ -69,6 +72,13 @@ revision_dir() {
 ensure_browser() {
   command -v npx >/dev/null 2>&1 || { echo "npx not found: install Node.js, or point CDP_BROWSER_BIN at a Chromium-family binary." >&2; exit 1; }
   DIR=$(revision_dir "$1")
+  if [ -z "$DIR" ] && [ "${2:-}" = pinned ]; then
+    # offline with the record lost: the one complete revision here is the pin's, since
+    # only this script installs into $BROWSERS and --upgrade removes every other one
+    set -- "$1" pinned "$BROWSERS"/chromium-[0-9]*/INSTALLATION_COMPLETE
+    [ $# -eq 3 ] && [ -f "$3" ] && DIR=$(dirname "$3") &&
+      echo "cannot reach npm; using the one installed revision, $(basename "$DIR")."
+  fi
   [ -n "$DIR" ] || { echo "cannot resolve playwright@$1 (offline, or no such version)." >&2; exit 1; }
   if [ ! -f "$DIR/INSTALLATION_COMPLETE" ]; then
     SEED="$SHARED_CACHE/$(basename "$DIR")"
@@ -92,7 +102,8 @@ ensure_browser() {
 running() { curl -s --max-time 3 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1; }
 
 mkdir -p "$HOME_DIR"
-PIN=$(cat "$PIN_FILE" 2>/dev/null || echo "$DEFAULT_PIN")
+PIN=$(cat "$PIN_FILE" 2>/dev/null)
+PIN="${PIN:-$DEFAULT_PIN}"   # missing or empty pin file
 REC_PIN="" REC_BIN=""
 [ -f "$RECORD" ] && IFS=$'\t' read -r REC_PIN REC_BIN < "$RECORD"
 
@@ -116,21 +127,22 @@ if [ "$UPGRADE" = 1 ]; then
   exit 0
 fi
 
+# a browser already serving the port needs nothing resolved, installed or online
+if running; then
+  echo "CDP already listening on $PORT"
+  exit 0
+fi
+
 BIN="${CDP_BROWSER_BIN:-}"
 if [ -z "$BIN" ]; then
   if [ "$REC_PIN" = "$PIN" ] && [ -x "$REC_BIN" ]; then
     BIN="$REC_BIN"
   else
     echo "no automation browser for playwright@$PIN in $BROWSERS yet."
-    ensure_browser "$PIN"
+    ensure_browser "$PIN" pinned
   fi
 fi
 [ -x "$BIN" ] || { echo "CDP_BROWSER_BIN is not an executable: $BIN" >&2; exit 1; }
-
-if running; then
-  echo "CDP already listening on $PORT"
-  exit 0
-fi
 
 # No profile yet means nobody has logged in, so the window has to be visible.
 FIRST_RUN=0

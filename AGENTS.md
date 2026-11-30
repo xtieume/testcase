@@ -19,7 +19,7 @@ Agent skills for the requirement-to-ship pipeline, packaged for many agent hosts
 
 ## Build and test
 
-- Python 3, stdlib only. No install step.
+- Python tooling: Python 3, stdlib only, no install step. `playwright-cdp` is the exception: Node + `playwright-core`.
 - Run what CI runs: `.github/workflows/test.yml`.
 - Added or renamed a skill → `python3 scripts/sync_plugins.py`.
 
@@ -27,8 +27,8 @@ Agent skills for the requirement-to-ship pipeline, packaged for many agent hosts
 
 1. Branch from `main`. Never push to `main`.
 2. Change code → add a test that fails before the change.
-3. Change `goalrun/SKILL.md` → re-run `references/pressure-test.md` and update it.
-4. Change a `goalrun` command or flag → update `testcase` and `docs-review` `SKILL.md`.
+3. Change `.agents/skills/goalrun/SKILL.md` → re-run `.agents/skills/goalrun/references/pressure-test.md` and update it.
+4. Change a `goalrun` command or flag → update `.agents/skills/testcase/SKILL.md` and `.agents/skills/docs-review/SKILL.md`.
 5. Change an English doc → update its `.vi.md` twin.
 6. PR title in Conventional Commits (`fix`, `feat`, `!` for breaking). Release bumps the version from it; never edit versions by hand.
 
@@ -47,8 +47,8 @@ Cannot run the script? Pick by hand from
 
 ## Code Review Rules
 
-- goalrun says PASS/VERIFIED/DONE without a test that ran and failed for the right reason → flag it.
-  Safe: a test that fails before the change.
+- goalrun (engine or `SKILL.md`) reaches VERIFIED or DONE without a break that made a real test fail → flag it.
+  PASS needs only exit 0 with a test run; MANUAL needs a current signature. Safe: a test that fails before the change.
 - `ledger.tsv`, `signoff.tsv`, `verify-waivers.json` or run store renamed/reordered → flag it.
   Safe: append new columns or keys.
 - A step in "Making changes" skipped → flag it.

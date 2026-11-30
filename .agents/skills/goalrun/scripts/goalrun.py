@@ -56,6 +56,9 @@ BASELINE = os.path.join(GOAL_DIR, 'baseline.json')
 LOCK = os.path.join('.testcases', 'goalrun.lock')
 NONE = ('', '—', '-')
 SWEEP_BUDGET = 900      # seconds of sweeping (not of the run) the default proof may spend
+# a red under a break counts once it repeats: one red can be a flake that happened to land on
+# the mutation run. ponytail: 2 halves a 50% flake's odds, not zero; raise it if flakes slip by
+MUTATION_RUNS = 2
 
 BREAK_SEP = '::'
 SESSION = None  # run_cli binds this for the lifetime of a named CLI command
@@ -65,7 +68,17 @@ UNDO_DIR = os.path.join(GOAL_DIR, 'undo')   # bytes a break replaced, until it i
 # that matched nothing, and a grep piped after a runner is still a test
 RUNNER_RE = re.compile(r'\b(pytest|unittest|jest|vitest|mocha|rspec|phpunit|go\s+test|'
                        r'cargo\s+test|dotnet\s+test|mvn|gradle|npm\s+test|yarn\s+test|'
-                       r'pnpm\s+test)\b')
+                       r'pnpm\s+test|bun\s+test|deno\s+test|playwright\s+test|cypress\s+run|'
+                       r'ctest|swift\s+test|flutter\s+test|mix\s+test|sbt\s+test|bazel\s+test|'
+                       r'make\s+test|tox|nox)\b(?![.\w/-])')
+# what a program that never got to run its tests says: the break made it unloadable rather than
+# wrong. Read only under an edit break — a deleting break is meant to make the import fail
+CRASH_RE = re.compile(r'\b(NameError|ImportError|ModuleNotFoundError|SyntaxError|IndentationError|'
+                      r'TabError|ReferenceError: \S+ is not defined|Cannot find module|'
+                      r'error TS\d+|error CS\d+|error\[E\d+\]|cannot find symbol|'
+                      r'ERROR collecting)|^\S+\.go:\d+:\d+: undefined: ', re.MULTILINE)
+# notes run_check writes when a check ran nothing; a red of that kind is not a test going red
+RAN_NOTHING = ('the test runner printed nothing', 'ran no test (')
 
 Row = collections.namedtuple('Row', 'id what check deliverable brk')
 
@@ -213,9 +226,31 @@ def authorized_waivers(path, rows=None):
             continue
         prior = data['bindings'].get(row.id)
         if prior is None or prior['row_hash'] != waiver_hash(row) or \
-                prior['reason'] != out['verify-ok'][row.id]:
+                prior['reason'] != out['verify-ok'][row.id] or not witnessed_red(row):
             del out['verify-ok'][row.id]
     return out
+
+
+def witnessed_red(row):
+    """In a named run, a test-first waiver stands on a red the run journal saw: this row's
+    exact check, as a measurement, failing a test rather than timing out or running none.
+    A legacy run keeps no journal, and there the waiver's sentence is all there is."""
+    evidence = getattr(SESSION, 'evidence_dir', None)
+    if evidence is None:
+        return True
+    for name in os.listdir(evidence) if os.path.isdir(evidence) else ():
+        if '-check-' not in name or not name.endswith('.json'):
+            continue
+        try:
+            with open(os.path.join(evidence, name), encoding='utf-8') as f:
+                e = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(e, dict) and e.get('row_id') == row.id and e.get('command') == row.check \
+                and e.get('phase') == 'measurement' and e.get('passed') is False \
+                and not e.get('timed_out') and not str(e.get('note') or '').startswith(RAN_NOTHING):
+            return True
+    return False
 
 
 def read_requirements(path):
@@ -245,7 +280,29 @@ def read_requirements(path):
 
 
 def owner_of(row):
-    return ' '.join(row.check.partition(':')[2].split())
+    return ' '.join(row.check.partition(':')[2].partition(' @ ')[0].split())
+
+
+def scope_of(row):
+    """`MANUAL:<owner> @ <path> [<path>...]`: what the signature vouches for besides the
+    wording. Change any of it and the signature no longer covers what is there."""
+    return row.check.partition(':')[2].partition(' @ ')[2].split() if row.check.startswith('MANUAL:') else []
+
+
+def scope_hash(paths, cwd=None):
+    h = hashlib.sha256()
+    for path in paths:
+        full = os.path.join(cwd or '.', path)
+        found = [(path, full)]
+        if os.path.isdir(full) and not os.path.islink(full):
+            found = []
+            for top, dirs, files in os.walk(full):
+                dirs[:] = sorted(d for d in dirs if d not in BASELINE_SKIP)
+                found += [(os.path.relpath(os.path.join(top, n), cwd or '.'), os.path.join(top, n))
+                          for n in sorted(files)]
+        for relative, f in found:
+            h.update(f'{relative}\0{_mark(f)}\0'.encode())
+    return h.hexdigest()
 
 
 def what_hash(what):
@@ -269,7 +326,8 @@ def _zero_tests_matched(text):
     The numeric ones guard against a digit right before the `0` (`10 tests` must not match
     `0 tests`), since a plain substring search would."""
     low = text.lower()
-    for marker in ('no tests ran', 'no test matches', 'collected 0 items'):
+    for marker in ('no tests ran', 'no test matches', 'collected 0 items', 'no tests found',
+                   'no tests were found', 'no test files found'):
         if marker in low:
             return marker
     # `0 tests ran/collected/found`, never `0 tests failed`: the second is a suite that passed
@@ -306,7 +364,7 @@ def source_changed():
 atexit.register(source_changed)
 
 
-def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement'):
+def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement', detail=None):
     """Return (ok, one-line summary, timed_out). A check passes only on exit 0 and, if it
     looks like a test runner, only when it actually matched something to run.
 
@@ -314,7 +372,11 @@ def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement'):
     and a check's own output may legitimately end in the words "timed out".
 
     Output goes to a tempfile, not a pipe, so a backgrounded child that inherits stdout
-    cannot hold the run open; the whole session is killed on timeout."""
+    cannot hold the run open; the whole session is killed on timeout.
+
+    `detail`, a dict when given, receives the full output as `text`: --verify reads why a
+    check went red, not only that it did."""
+    detail = {} if detail is None else detail
     if not _pycache:
         _pycache.append(tempfile.mkdtemp(prefix='goalrun-pycache-'))
     with tempfile.TemporaryFile() as out:
@@ -341,6 +403,7 @@ def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement'):
             raise
         out.seek(0)
         text = out.read().decode('utf-8', errors='replace')
+    detail['text'] = text
     ok, note = code == 0, None
     if code == 0 and RUNNER_RE.search(cmd):
         # a runner that ran anything says so. Silence with exit 0 means the command never
@@ -549,7 +612,8 @@ def load_signatures(path=None):
         parts = [p.strip() for p in line.split('\t')] + ['']
         if len(parts) < 5:
             continue
-        sigs[parts[0]] = dict(zip(('who', 'date', 'what_hash', 'note'), parts[1:5]))
+        sigs[parts[0]] = dict(zip(('who', 'date', 'what_hash', 'note', 'scope_hash'),
+                                  parts[1:6] + [''] * (6 - len(parts))))
     return sigs
 
 
@@ -565,6 +629,9 @@ def decide(row, signatures, baseline_files=None, timeout=1800, cwd=None, baselin
             return 'WAIT', f'awaiting {owner} — signature is from a different owner'
         if sig['what_hash'] != what_hash(row.what):
             return 'WAIT', f'awaiting {owner} — signature is for an older wording'
+        scope = scope_of(row)
+        if scope and sig.get('scope_hash') != scope_hash(scope, cwd):
+            return 'WAIT', f'awaiting {owner} — signed against an older {" ".join(scope)}'
         return 'PASS', f'signed by {sig["who"]} on {sig["date"]} — {sig["note"]}'
     ok, note, _ = run_check(row.check, timeout, cwd, row_id=row.id)
     if not ok:
@@ -625,8 +692,10 @@ def sign(rows, row_id, who, note, path=None, today=None):
     new = not os.path.exists(path)
     with open(path, 'a', encoding='utf-8') as f:
         if new:
-            f.write('# id\twho\tdate\twhat_hash\tnote\n')
-        f.write(f'{row_id}\t{who}\t{today}\t{what_hash(row.what)}\t{note}\n')
+            f.write('# id\twho\tdate\twhat_hash\tnote\tscope_hash\n')
+        scope = scope_of(row)
+        f.write(f'{row_id}\t{who}\t{today}\t{what_hash(row.what)}\t{note}\t'
+                f'{scope_hash(scope) if scope else ""}\n')
     return today
 
 
@@ -662,7 +731,9 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
         problems.append(f'rows {", ".join(unbreakable)} have no break — nothing proves their '
                         f'check can fail; add one, or waive it in the ledger with '
                         f'`# verify-ok: <id> — <reason>` — legitimate when this is test-first '
-                        f'and its red phase was already witnessed by hand')
+                        f'and its red phase was already witnessed. In a named run the waiver '
+                        f'counts only once the run journal holds that check going red: run '
+                        f'`--only <id>` while the test is still red')
     # `\&\&` in a TSV cell is shell escaping that leaked from the heredoc or printf that wrote
     # the row: `sh -c` turns it into a literal `&` argument, the first command runs alone and
     # exits 0, and the runner after it never runs. Nothing legitimate spells && that way
@@ -693,8 +764,11 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
     # the contract is `check` runs the test implementing this requirement's TC. A search over
     # text is the shape that slips past `--verify` too: pair it with a break that edits the
     # same string and the two agree with each other while measuring nothing
+    # the waiver the message offers below has to be honoured. ponytail: an inline script that
+    # reads a file is not flagged — an assertion on a file's content is often the real test,
+    # and a blacklist of spellings is one `check.py` away from bypassed anyway
     searching = [r.id for r in rows
-                 if not r.check.startswith('MANUAL:')
+                 if not r.check.startswith('MANUAL:') and r.id not in waived['verify-ok']
                  and re.search(r'\b(grep|rg|ag|ack)\b', r.check)
                  and not RUNNER_RE.search(r.check)]
     if searching:
@@ -703,6 +777,23 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
                         f'requirement is about; give the claim a test in the repo, or say in '
                         f'the ledger why this row is hygiene rather than a requirement '
                         f'(`# verify-ok: <id> — <reason>`)')
+    # a check that is a constant: it exits 0 whatever the code does
+    constant = [r.id for r in rows if re.fullmatch(r'\s*(true|:|exit\s+0|echo\b[^;&|]*)\s*', r.check)]
+    if constant:
+        problems.append(f'rows {", ".join(constant)} cannot fail — the check exits 0 whatever the '
+                        f'code does; give the row a test that runs the code')
+    # the shell reports the last command of a pipe or `||` chain: `pytest | tee log` and
+    # `pytest || true` exit 0 with every test red
+    swallowed = []
+    for r in rows:
+        m = RUNNER_RE.search(r.check)
+        rest = r.check[m.end():] if m else ''
+        if '||' in rest or (re.search(r'(?<!\|)\|(?!\|)', rest) and 'pipefail' not in r.check):
+            swallowed.append(r.id)
+    if swallowed:
+        problems.append(f'rows {", ".join(swallowed)} pipe or `||` a test runner into another '
+                        f'command — the shell keeps the last exit code, so a red test reads as '
+                        f'PASS; drop the pipe, or start the check with `set -o pipefail;`')
     ids = {r.id for r in rows}
     for sid in (signatures or {}):
         if sid not in ids:
@@ -969,6 +1060,18 @@ def undo_a_killed_run(cwd=None):
     return put_back
 
 
+def misfire(row, note, text):
+    """(verdict, note) for a check that went red under its break: VERIFIED, or why the red
+    is not the break being caught."""
+    if note.startswith(RAN_NOTHING):
+        return 'RAN NOTHING', note
+    crash = CRASH_RE.search(text) if parse_break(row.brk)[1] is not None else None
+    if crash:
+        line = text[text.rfind('\n', 0, crash.start()) + 1:].split('\n', 1)[0].strip()
+        return 'CRASHED', line[:160]
+    return 'VERIFIED', note
+
+
 def _dur(seconds):
     if seconds < 10:
         return f'{seconds:.1f}s'
@@ -1002,7 +1105,7 @@ def verify(rows, ids, timeout, cwd=None, blast=False, waived=(), budget=SWEEP_BU
     if live and cost:
         # the pre-pass just timed every check, so the run can say up front what it is about
         # to cost instead of going quiet for as long as rows × checks takes
-        own = sum(cost[r.check] for r in live)
+        own = MUTATION_RUNS * sum(cost[r.check] for r in live)
         line = (f'{len(live)} break row(s); a check takes {_dur(min(cost.values()))}–'
                 f'{_dur(max(cost.values()))}; proof ≈ {_dur(own)}')
         if blast:
@@ -1047,14 +1150,37 @@ def verify(rows, ids, timeout, cwd=None, blast=False, waived=(), budget=SWEEP_BU
             # disk — and the tree is already mutated, so the journal write belongs inside
             # the try whose finally restores the break this row never got to verify
             keep_undo(row.id, undo, cwd)
-            ok, note, hung = run_check(row.check, timeout, cwd, row_id=row.id, phase='mutation')
-            # a HOLLOW or STUCK verdict is known the moment its own mutation check
-            # ends; the sweep after it can block for the whole budget, and a kill
+            detail = {}
+            ok, note, hung = run_check(row.check, timeout, cwd, row_id=row.id, phase='mutation',
+                                       detail=detail)
+            verdict = 'STUCK' if hung else 'HOLLOW' if ok else 'VERIFIED'
+            if verdict == 'VERIFIED':
+                verdict, note = misfire(row, note, detail['text'])
+            # one red can be a flake that happened to land on this run; a caught break is
+            # caught every time it is planted
+            for _ in range(MUTATION_RUNS - 1):
+                if verdict != 'VERIFIED':
+                    break
+                again_detail = {}
+                again, again_note, again_hung = run_check(row.check, timeout, cwd, row_id=row.id,
+                                                          phase='mutation', detail=again_detail)
+                if again_hung:
+                    verdict, note, hung = 'STUCK', again_note, True
+                elif again:
+                    verdict = 'FLAKY'
+                else:
+                    # red again, but each red is read for its reason: a flake on the first run
+                    # and a crash on the second are two reds, neither of them a caught defect
+                    verdict, again_note = misfire(row, again_note, again_detail['text'])
+                    if verdict != 'VERIFIED':
+                        note = again_note
+            # a verdict other than VERIFIED is known the moment its own mutation checks
+            # end; the sweep after it can block for the whole budget, and a kill
             # during that window must not bury the failure the way it buries an
             # unfinished footnote. An expected failure stays unpublished until the
             # sweep is done: it is not a witnessed regression.
-            if SESSION is not None and (hung or ok):
-                SESSION.record_row(row, 'STUCK' if hung else 'HOLLOW', note)
+            if SESSION is not None and verdict != 'VERIFIED':
+                SESSION.record_row(row, verdict, note)
             if blast:
                 began = time.monotonic()
                 left = None if budget is None else max(0.0, budget - spent)
@@ -1068,23 +1194,28 @@ def verify(rows, ids, timeout, cwd=None, blast=False, waived=(), budget=SWEEP_BU
             # the row's own verdict first, its sweep footnotes after — printed the other way
             # round, `shared` reads as the previous row's fallout
             if SESSION is not None:
-                if hung:
-                    verdict = 'STUCK'
-                elif ok:
-                    verdict = 'HOLLOW'
-                else:
-                    verdict = 'VERIFIED'
                 SESSION.record_row(row, verdict, note)
-            if hung:
-                all_ok, ran = False, ran + 1
+            ran += 1
+            if verdict != 'VERIFIED':
+                all_ok = False
+            if verdict == 'STUCK':
                 print(f'STUCK {row.id} — its check timed out under the break rather than '
                       f'failing; a check that hangs proves nothing about the defect')
-            elif ok:
-                all_ok, ran = False, ran + 1
+            elif verdict == 'HOLLOW':
                 print(f'HOLLOW {row.id} — check still passed after break; it does not test '
                       f'what it claims')
+            elif verdict == 'FLAKY':
+                print(f'FLAKY {row.id} — red under the break once, green under the same break '
+                      f'the next time; the red was not the break being caught ({note}). '
+                      f'Make the check deterministic, then verify it')
+            elif verdict == 'CRASHED':
+                print(f'CRASHED {row.id} — {note}: the break stopped the program from loading, '
+                      f'so no test got to judge the behaviour. Make the break a wrong value that '
+                      f'still runs, then verify it')
+            elif verdict == 'RAN NOTHING':
+                print(f'RAN NOTHING {row.id} — under the break {note}; a runner that runs no '
+                      f'test has not caught anything')
             else:
-                ran += 1
                 print(f'VERIFIED {row.id} — {note}')
             if crossed:
                 all_ok = False

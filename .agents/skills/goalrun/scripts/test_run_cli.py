@@ -439,7 +439,7 @@ class RunCliTests(unittest.TestCase):
         self.assertTrue(view['last_evidence']['whole_ledger_verified'])
         self.assertFalse(view['evidence_stale'])
         evidence = list((self.folder() / 'evidence').glob('*-check-*.json'))
-        self.assertEqual(sorted(json.loads(p.read_text())['exit_code'] for p in evidence), [0, 1])
+        self.assertEqual(sorted(json.loads(p.read_text())['exit_code'] for p in evidence), [0, 1, 1])  # a red repeats once
 
     def test_killed_verify_is_recovered_after_its_check_stops(self):
         token = self.init()
@@ -610,7 +610,7 @@ with store.lock('export'), run_cli.workspace_lock(goalrun) as lock:
 
     def test_hollow_verification_is_persisted_as_failure_for_next_agent(self):
         token = self.init()
-        self.ledger(command='true', brk='feature.txt :: old :: broken')
+        self.ledger(command='test -f feature.txt', brk='feature.txt :: old :: broken')
         self.cli('--run', 'export', '--token', token, '--verify', code=1)
         view = self.inspect()
         self.assertEqual(view['checkpoint']['failures']['REQ-A'], 1)
@@ -674,10 +674,17 @@ with store.lock('export'), run_cli.workspace_lock(goalrun) as lock:
 
     def test_waived_test_first_goal_can_complete_but_unwaived_goal_cannot(self):
         token = self.init()
-        self.ledger()
+        self.ledger(command='test -f green.txt')
+        (self.root / 'green.txt').write_text('')
         self.cli('--run', 'export', '--token', token, '--verify', code=1)
         with (self.folder() / 'goalrun/ledger.tsv').open('a') as f:
             f.write('# verify-ok: REQ-A — test-first, seen red on 2026-10-03\n')
+        # the sentence alone is not a red the run saw
+        self.cli('--run', 'export', '--token', token, '--verify', code=1)
+        self.assertFalse(self.inspect()['last_evidence']['whole_ledger_verified'])
+        (self.root / 'green.txt').unlink()
+        self.cli('--run', 'export', '--token', token, '--only', 'REQ-A', code=1)
+        (self.root / 'green.txt').write_text('')
         self.cli('--run', 'export', '--token', token, '--verify')
         self.assertTrue(self.inspect()['last_evidence']['whole_ledger_verified'])
 

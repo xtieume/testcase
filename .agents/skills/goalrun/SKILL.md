@@ -96,7 +96,7 @@ row.**
    | The TC is | The row's `check` |
    | --- | --- |
    | automatable | the command running that test, by id or filter |
-   | not automatable | `MANUAL:<owner>` — ask the user who; never invent one |
+   | not automatable | `MANUAL:<owner>` — ask the user who; never invent one. `MANUAL:<owner> @ <path>…` also binds the signature to those files: change them and the row waits for a new one |
    | absent | the row should not exist yet; the requirement has not been through `testcase` |
 
    ⛔ **Never a `grep` over source code.** A search proves someone typed a word: delete the body
@@ -121,6 +121,8 @@ row.**
    The first engine command binds each waiver to its row in `$GOAL_DIR/verify-waivers.json`.
    If wording, check, deliverable, or break changes, witness the new red and replace the reason.
    The reason must contain `test-first` then `seen red`, and must be unused for that ID.
+   In a named run the sentence is not enough: the run journal must hold that exact check going
+   red as a measurement — run `--only <id>` while the test is still red, before the code exists.
    Measurement, verification, and handoff keep bindings. The old line does not refresh consent.
 
    A row over work that was finished before this run began names no `deliverable` — nothing
@@ -236,6 +238,10 @@ and completion still needs one whole-ledger `--verify` on unchanged inputs.
    Verify again only for what this pass found, and only for the rows it named: `BREAK FAILED`
    → the break missed its target, fix it and `--verify <ID>`; `HOLLOW` → back into `testcase`
    for the case that discriminates, then `--verify <ID>` (`PHASE OK`, never `DONE`).
+   `CRASHED` → the break made the program unloadable (an undefined name, a syntax error), so
+   rewrite it as a wrong value that still runs; `RAN NOTHING` → the break emptied the test
+   selection; `FLAKY` → the red did not repeat under the same break, make the check
+   deterministic. Each is red for a reason other than the defect, so none of them is `VERIFIED`.
    A successful subset repair still needs a whole-ledger `--verify` for current completion.
    Any row, check or break edited
    afterwards → `--verify` again, the whole ledger, because a rewritten clause can invalidate
@@ -247,8 +253,8 @@ and completion still needs one whole-ledger `--verify` on unchanged inputs.
    `references/pressure-test.md` and update the record.
 
 `DONE` only when every row is `PASS`. Anything short: the table, `NOT DONE`. A `--verify`
-that ends `HOLLOW`, `BLAST`, `STUCK`, `ALREADY RED`, `BREAK FAILED`, `NOTHING VERIFIED` or
-`SWEEP STOPPED` has not proven the ledger, whatever the rows said a minute earlier.
+that ends `HOLLOW`, `FLAKY`, `CRASHED`, `RAN NOTHING`, `BLAST`, `STUCK`, `ALREADY RED`,
+`BREAK FAILED`, `NOTHING VERIFIED` or `SWEEP STOPPED` has not proven the ledger, whatever the rows said a minute earlier.
 
 ## Report the ledger, not a narrative
 

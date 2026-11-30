@@ -1420,6 +1420,7 @@ def test_named_test_first_waiver_needs_a_witnessed_red_in_the_journal():
             assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
                 'a sentence saying "seen red" is not a red the run witnessed'
             entry = {'command': 'pytest -q tests/test_first.py', 'row_id': 'FIRST',
+                     'row_hash': goalrun.waiver_hash(rows[0]),
                      'phase': 'measurement', 'passed': False, 'timed_out': False,
                      'note': 'ran no test (collected 0 items) — the filter matched nothing'}
             json.dump(entry, open(os.path.join(evidence, 'a-check-1.json'), 'w'))
@@ -1438,11 +1439,21 @@ def test_named_test_first_waiver_needs_a_witnessed_red_in_the_journal():
             assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
                 'a test that crashed never reached its assertion: that red proves nothing'
             json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
+                       'output': 'E   assert 2 == 1', 'row_hash': 'an older revision of the row'},
+                      open(os.path.join(evidence, 'o-check-1.json'), 'w'))
+            assert 'FIRST' not in goalrun.authorized_waivers(path, rows)['verify-ok'], \
+                'a red seen before the row last changed was a red of another row'
+            json.dump({**entry, 'note': 'FAILED tests/test_first.py::test_x',
                        'output': 'E   assert 2 == 1'},
                       open(os.path.join(evidence, 'd-check-1.json'), 'w'))
             assert 'FIRST' in goalrun.authorized_waivers(path, rows)['verify-ok']
         finally:
             goalrun.SESSION = None
+
+
+def test_a_failing_suite_with_a_skip_is_not_an_empty_one():
+    for text in ('1 failed, 1 skipped in 0.12s', '=== 2 errors, 3 skipped in 1s ==='):
+        assert goalrun._zero_tests_matched(text) is None, text
 
 
 def test_run_check_flags_a_runner_that_ran_no_test_even_when_it_exits_nonzero():
@@ -1457,8 +1468,15 @@ def test_crash_pattern_reads_the_exception_line_not_an_assertion_message():
                   "E   ModuleNotFoundError: No module named 'app'",
                   "_____ ERROR collecting test_a.py _____", "ReferenceError: foo is not defined"):
         assert goalrun.CRASH_RE.search(crash), crash
+    for crash in ("AttributeError: module 'app' has no attribute 'rounded'",
+                  "src/a.ts(1,5): error TS2304: Cannot find name 'x'",
+                  "A.java:3: error: cannot find symbol", "error[E0425]: cannot find value `x`",
+                  "Cannot find module './app' from 'test.js'"):
+        assert goalrun.CRASH_RE.search(crash), crash
     for fine in ('AssertionError: 2 != 1 : NameError is a string, not an exception',
-                 "E   assert 'ImportError' == 'ok'"):
+                 "E   assert 'ImportError' == 'ok'",
+                 "AssertionError: 'Cannot find module' != 'ok'",
+                 "expected the log to mention error TS2304, got nothing"):
         assert not goalrun.CRASH_RE.search(fine), fine
 
 
@@ -1467,11 +1485,13 @@ def test_crash_pattern_reads_the_exception_line_not_an_assertion_message():
 def test_lint_flags_a_runner_whose_exit_is_swallowed_by_a_pipe():
     for check in ('pytest -q | grep -q passed', 'npm test | tee log.txt', 'pytest || true',
                   'make test; true', 'pytest -q ; echo done', 'pytest -q & wait',
+                  'pytest -q 2>&1 | tee log',
                   'set -o pipefail; pytest || true'):
         problems = ' '.join(goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')]))
         assert 'rows A hand the exit code' in problems, (check, problems)
     for check in ('set -o pipefail; pytest -q | tee log.txt', 'pytest -q -k "a|b"',
-                  "dotnet test --filter 'A|B'", 'cd app; pytest -q', 'pytest -q && echo ok'):
+                  "dotnet test --filter 'A|B'", 'cd app; pytest -q', 'pytest -q && echo ok',
+                  'pytest -q 2>&1', 'pytest -q >log 2>&1', 'pytest -q &>log'):
         ok = goalrun.lint([goalrun.Row('A', 'x', check, '', 'f :: a :: b')])
         assert not any('exit code' in p for p in ok), (check, ok)
 
@@ -1557,12 +1577,13 @@ def test_manual_scope_must_stay_inside_the_tree_and_off_symlinks():
         here = os.getcwd()
         os.chdir(tmp)
         try:
-            for scope in ('../outside', '/etc', 'link.md', 'docs'):
+            os.symlink('docs', os.path.join(tmp, 'alias'))
+            for scope in ('../outside', '/etc', 'link.md', 'docs', 'alias/a.md', 'missing.md'):
                 row = goalrun.Row('UI', 'x', f'MANUAL:tuananh @ {scope}', '', '')
                 try:
                     goalrun.sign([row], 'UI', 'tuananh', 'viewed', path=p)
                 except goalrun.Misuse as e:
-                    assert 'outside the tree' in str(e) or 'symlink' in str(e), e
+                    assert any(w in str(e) for w in ('outside the tree', 'symlink', 'does not exist')), e
                 else:
                     raise AssertionError(f'signed a scope of {scope}')
                 sig = {'UI': {'who': 'tuananh', 'date': 'd', 'what_hash': goalrun.what_hash('x'),

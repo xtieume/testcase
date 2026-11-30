@@ -137,7 +137,8 @@ can.
 
 ## What a check costs
 
-A verify costs two check runs per row (`MUTATION_RUNS = 2`: a caught red must repeat), and `--blast` costs one per row per row. Narrow the command
+A verify costs up to two check runs per row (`MUTATION_RUNS = 2`: a caught red must repeat; a
+first run that is not a clean red stops there), and `--blast` costs one per row per row. Narrow the command
 and both shrink: one test project rather than the whole solution, one selector rather than the
 suite. `--verify` times every check on its first pass and prints what the proof and the sweep
 would cost before planting anything; read that line before deciding whether to pay for
@@ -204,8 +205,10 @@ returns `WAIT` until that owner's fresh `--sign`. A signature written before the
 covers no files, so it waits too.
 
 The lint catches: no rows; `MANUAL` without an owner; mostly-`MANUAL` ledgers; deliverables with
-no baseline; stale signatures and waivers; rows with no `break`; and, using the named run's reqs.txt,
-requirements no row measures. It does not catch a fake check or a break that cannot fire.
+no baseline; stale signatures and waivers; rows with no `break`; checks that search text instead of
+running a test; checks that cannot fail (`true`, `echo …`); a runner whose exit code a later `|`,
+`||`, `;` or `&` replaces; and, using the named run's reqs.txt, requirements no row measures. It
+does not catch a fake check or a break that cannot fire.
 
 ## Flags and exit codes
 

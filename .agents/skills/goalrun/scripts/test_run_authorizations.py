@@ -44,15 +44,17 @@ class RunAuthorizationTests(unittest.TestCase):
 
     def verify(self, token, code=0, run='export'):
         # a test-first waiver in a named run stands on a red the journal saw: watch the
-        # default check go red once per run, the way a test written before its code does
+        # default check go red once per revision of the row, the way a test written before its
+        # code does: a red seen before the row changed belongs to the old row
         ledger = self.folder(run) / 'ledger.tsv'
-        if run not in self.witnessed and ledger.exists() and RED_UNTIL_GREEN in ledger.read_text():
+        key = (run, ledger.read_text() if ledger.exists() else '')
+        if key not in self.witnessed and RED_UNTIL_GREEN in key[1]:
             (self.root / 'green.txt').unlink(missing_ok=True)
             # not asserted: a test expecting the run itself to be refused sees it refused here too
             subprocess.run([sys.executable, str(SCRIPT), '--run', run, '--token', token, '--only', 'REQ-A'],
                            cwd=self.root, capture_output=True, timeout=15)
             (self.root / 'green.txt').write_text('')
-            self.witnessed.add(run)
+            self.witnessed.add(key)
         return self.cli('--run', run, '--token', token, '--verify', code=code)
 
     def test_current_manual_owner_must_sign_before_whole_verification(self):

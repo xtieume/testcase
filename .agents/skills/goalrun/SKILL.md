@@ -200,7 +200,7 @@ Most runs are not the whole ledger. Pick the smallest one that answers the quest
 | A `BREAK FAILED` or `HOLLOW` row repaired | `--verify A` | `PHASE OK` — that row's break lands again |
 | About to say done; any row, check or break edited since the last one | `--verify`, whole ledger | `DONE` or `NOT DONE` — the only completion |
 
-`--verify` plants a break per row, so it costs two check runs per row on top of the table; spend
+`--verify` plants a break per row, so it costs up to two check runs per row on top of the table; spend
 it once, at the end. A subset never says `DONE`: `--only` and `--verify A` are for the loop,
 and completion still needs one whole-ledger `--verify` on unchanged inputs.
 
@@ -364,7 +364,7 @@ no table above it · "effectively done" · a check run by hand · editing a row'
 | "The break fires, so the row is verified" | It fires against *something*. Deleting the function reddens a rounding check without testing rounding. |
 | "the check greps the symbol, so it covers the clause" | It proves someone typed the word. Delete the body, keep the name: still green. |
 | "629 waivers, one line each, lint exits 0" | A waiver excuses a gap you looked at; past the step 7 threshold it is a bulk pass, and the gate says so. |
-| "I'll verify this phase now, while it's fresh" | The rows after it move the code under its feet, and the pass costs two check runs per row plus a sweep of rows × rows — you would pay it again at the end. |
+| "I'll verify this phase now, while it's fresh" | The rows after it move the code under its feet, and the pass costs up to two check runs per row plus a sweep of rows × rows — you would pay it again at the end. |
 | "The final verify is expensive, I'll run it on the rows I touched" | A row you did not touch can be the one a rewritten clause broke. A subset verify is for the rows the last pass named, not the rows you remember editing. |
 | "That red was just the other build racing it" | Maybe. A re-run with `--only` says so; your explanation does not. |
 | "Four rows, I'll write the breaks myself" | A reviewer steered one run into a break that mirrored its check. Only the sweep caught it. Hand `what` to someone who has not seen `check`. |

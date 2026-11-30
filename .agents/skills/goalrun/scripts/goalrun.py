@@ -77,13 +77,16 @@ RUNNER_RE = re.compile(r'\b(pytest|unittest|jest|vitest|mocha|rspec|phpunit|go\s
 # ponytail: a list of spellings, not a parser. A crash spelled otherwise (PHP `Fatal error`, a
 # Ruby `uninitialized constant`) reads as a caught red; add its spelling when one turns up. A
 # type-check row (`tsc`) whose break plants a type error reads CRASHED: give it a runtime test
-# Python's exception names count only where a traceback or pytest's `E` puts them, at the start
-# of a line: an assertion message that merely mentions `NameError` is a test failing, not a crash
-CRASH_RE = re.compile(r'^\s*(?:E\s+)?(?:NameError|ImportError|ModuleNotFoundError|SyntaxError|'
-                      r'IndentationError|TabError)\b|'
-                      r'\b(?:ReferenceError: \S+ is not defined|Cannot find module|'
-                      r'error TS\d+|error CS\d+|error\[E\d+\]|cannot find symbol|'
-                      r'ERROR collecting)|^\S+\.go:\d+:\d+: undefined: ', re.MULTILINE)
+# Every spelling counts only where the tool puts it, at the start of a line (after pytest's `E`,
+# or a compiler's `file:line:`): an assertion message that merely mentions `NameError` is a test
+# failing, not a crash. AttributeError counts with them: a method the break removed is a name
+# that is gone. TypeError or KeyError are what wrong code does at run time, so a test that
+# raises one has caught the defect
+CRASH_RE = re.compile(r'^\s*(?:E\s+)?(?:NameError|ImportError|ModuleNotFoundError|AttributeError|'
+                      r'SyntaxError|IndentationError|TabError)\b|'
+                      r'^\s*(?:ReferenceError: \S+ is not defined|Cannot find module|error\[E\d+\])|'
+                      r'^\S+(?:\(\d+,\d+\):|:\d+:\d+ -|:\d+:(?:\d+:)?)\s*error(?: (?:TS|CS)\d+|: cannot find symbol)|'
+                      r'^_+ ERROR collecting |^\S+\.go:\d+:\d+: undefined: ', re.MULTILINE)
 # notes run_check writes when a check ran nothing; a red of that kind is not a test going red
 RAN_NOTHING = ('the test runner printed nothing', 'ran no test (')
 
@@ -255,7 +258,7 @@ def witnessed_red(row):
                 e = json.load(f)
         except (OSError, ValueError):
             continue
-        if isinstance(e, dict) and e.get('row_id') == row.id and e.get('command') == row.check \
+        if isinstance(e, dict) and e.get('row_id') == row.id and e.get('row_hash') == waiver_hash(row) \
                 and e.get('phase') == 'measurement' and e.get('passed') is False \
                 and not e.get('timed_out') and e.get('note') != 'interrupted' \
                 and not str(e.get('note') or '').startswith(RAN_NOTHING) \
@@ -307,6 +310,10 @@ def scope_problem(paths, cwd=None):
         if os.path.isabs(path) or os.pardir in path.split(os.sep):
             return f'{path} is outside the tree; a signature vouches for the work, not the machine'
         full = os.path.join(cwd or '.', path)
+        if not os.path.lexists(full):
+            return f'{path} does not exist; a signature over nothing covers nothing'
+        if os.path.realpath(os.path.dirname(os.path.abspath(full))) != os.path.dirname(os.path.abspath(full)):
+            return f'{path} is reached through a symlink; scope the real path'
         found = [full]
         if os.path.isdir(full) and not os.path.islink(full):
             for top, dirs, files in os.walk(full):
@@ -329,7 +336,8 @@ def scope_hash(paths, cwd=None):
                 found += [(os.path.relpath(os.path.join(top, n), cwd or '.'), os.path.join(top, n))
                           for n in sorted(files)]
         for relative, f in found:
-            h.update(f'{relative}\0{_mark(f)}\0'.encode())
+            # content, never size and mtime: a same-size edit must still go stale
+            h.update(f'{relative}\0{_digest(f)}\0'.encode())
     return h.hexdigest()
 
 
@@ -372,7 +380,8 @@ def _zero_tests_matched(text):
         skip = re.search(r'skipped=(\d+)', low)
         if ran and skip and ran.group(1) == skip.group(1):
             return 'every test skipped'
-    if re.search(r'(?<!\d)[1-9]\d*\s+skipped', low) and not re.search(r'(?<!\d)[1-9]\d*\s+passed', low):
+    if re.search(r'(?<!\d)[1-9]\d*\s+skipped', low) and \
+            not re.search(r'(?<!\d)[1-9]\d*\s+(passed|failed|errors?)\b', low):
         return 'every test skipped'
     return None
 
@@ -392,7 +401,7 @@ def source_changed():
 atexit.register(source_changed)
 
 
-def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement', detail=None):
+def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement', detail=None, row_hash=None):
     """Return (ok, one-line summary, timed_out). A check passes only on exit 0 and, if it
     looks like a test runner, only when it actually matched something to run.
 
@@ -420,14 +429,15 @@ def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement', det
             if SESSION is not None:
                 SESSION.record_check(cmd, p.returncode, out.read().decode('utf-8', errors='replace'), True,
                                      row_id=row_id, phase=phase, passed=False,
-                                     note=f'timed out after {timeout}s')
+                                     note=f'timed out after {timeout}s', row_hash=row_hash)
             return False, f'timed out after {timeout}s', True
         except KeyboardInterrupt:
             _kill_group(p)
             out.seek(0)
             if SESSION is not None:
                 SESSION.record_check(cmd, p.returncode, out.read().decode('utf-8', errors='replace'), False,
-                                     row_id=row_id, phase=phase, passed=False, note='interrupted')
+                                     row_id=row_id, phase=phase, passed=False, note='interrupted',
+                                     row_hash=row_hash)
             raise
         out.seek(0)
         text = out.read().decode('utf-8', errors='replace')
@@ -458,7 +468,8 @@ def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement', det
     if SESSION is not None:
         # Publish the interpreted outcome, retaining the raw process exit code.
         # A runner that matched nothing is already a failure at this boundary.
-        SESSION.record_check(cmd, code, text, False, row_id=row_id, phase=phase, passed=ok, note=note)
+        SESSION.record_check(cmd, code, text, False, row_id=row_id, phase=phase, passed=ok, note=note,
+                             row_hash=row_hash)
     return ok, note, False
 
 
@@ -667,7 +678,7 @@ def decide(row, signatures, baseline_files=None, timeout=1800, cwd=None, baselin
         if scope and sig.get('scope_hash') != scope_hash(scope, cwd):
             return 'WAIT', f'awaiting {owner} — signed against an older {" ".join(scope)}'
         return 'PASS', f'signed by {sig["who"]} on {sig["date"]} — {sig["note"]}'
-    ok, note, _ = run_check(row.check, timeout, cwd, row_id=row.id)
+    ok, note, _ = run_check(row.check, timeout, cwd, row_id=row.id, row_hash=waiver_hash(row))
     if not ok:
         return 'FAIL', note
     if row.deliverable:
@@ -827,7 +838,7 @@ def lint(rows, signatures=None, has_baseline=True, waived=None, requirements=Non
     swallowed = []
     for r in rows:
         m = RUNNER_RE.search(r.check)
-        rest = re.sub(r"'[^']*'|\"[^\"]*\"", '', r.check[m.end():]) if m else ''
+        rest = re.sub(r"'[^']*'|\"[^\"]*\"|\d*>&\d*-?|&>>?", '', r.check[m.end():]) if m else ''
         if '||' in rest or re.search(r';|(?<!&)&(?!&)', rest) or \
                 (re.search(r'(?<!\|)\|(?!\|)', rest) and 'pipefail' not in r.check):
             swallowed.append(r.id)

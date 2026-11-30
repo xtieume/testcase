@@ -64,27 +64,36 @@ def plan(paths, fix=False):
     return out, notes
 
 
+def complete(d):
+    return all((d / 'skills' / s / 'SKILL.md').is_file() for s in SKILLS)
+
+
 def fetch(sha):
     """Local folder holding skills/<name>/ at the pinned commit, or None if it cannot be fetched."""
     dest = CACHE / sha
-    if all((dest / 'skills' / s / 'SKILL.md').is_file() for s in SKILLS):
+    if complete(dest):
         return dest
-    CACHE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=CACHE) as t:
-        r = Path(t) / 'r'
-        for cmd in (['init', '-q', str(r)], ['-C', str(r), 'remote', 'add', 'origin', REPO],
-                    ['-C', str(r), 'sparse-checkout', 'set', *(f'skills/{s}' for s in SKILLS)],
-                    ['-C', str(r), 'fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', sha],
-                    ['-C', str(r), 'checkout', '-q', 'FETCH_HEAD']):
-            if subprocess.run(['git', *cmd], capture_output=True).returncode != 0:
+    try:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=CACHE) as t:
+            r = Path(t) / 'r'
+            for cmd in (['init', '-q', str(r)], ['-C', str(r), 'remote', 'add', 'origin', REPO],
+                        ['-C', str(r), 'sparse-checkout', 'set', *(f'skills/{s}' for s in SKILLS)],
+                        ['-C', str(r), 'fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', sha],
+                        ['-C', str(r), 'checkout', '-q', 'FETCH_HEAD']):
+                if subprocess.run(['git', *cmd], capture_output=True).returncode != 0:
+                    return None
+            if not complete(r):             # the pin names a commit without one of the skills
                 return None
-        shutil.rmtree(r / '.git')
-        try:
-            os.rename(r, dest)              # atomic: a concurrent run sees all of it or none
-        except OSError:                     # dest exists: another run's copy, or a broken one
-            if not all((dest / 'skills' / s / 'SKILL.md').is_file() for s in SKILLS):
-                shutil.rmtree(dest, ignore_errors=True)
-                os.rename(r, dest)
+            shutil.rmtree(r / '.git')
+            try:
+                os.rename(r, dest)          # atomic: a concurrent run sees all of it or none
+            except OSError:                 # dest exists: another run's copy, or a broken one
+                if not complete(dest):
+                    shutil.rmtree(dest, ignore_errors=True)
+                    os.rename(r, dest)
+    except OSError:
+        return None
     return dest
 
 

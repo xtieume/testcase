@@ -20,8 +20,10 @@ RECORD="$HOME_DIR/browser"   # "<playwright version>\t<binary>" of the installed
 if [ "$(uname)" = Darwin ]; then SHARED_DEFAULT="$HOME/Library/Caches/ms-playwright"
 else SHARED_DEFAULT="${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright"; fi
 SHARED_CACHE="${PLAYWRIGHT_SHARED_CACHE:-$SHARED_DEFAULT}"
-# Playwright 1.65.1 ships Chrome for Testing 159.0.8154.6 (chromium-1255)
+# Playwright 1.65.1 ships Chrome for Testing 159.0.8154.6 (chromium-1255). The revision is
+# written down too, so a first run offline can still copy it from the shared cache
 DEFAULT_PIN="1.65.1"
+DEFAULT_REVISION="chromium-1255"
 
 # The profile predates the skill-owned directory: keep using it where it is, it
 # holds the logins. A fresh machine gets one next to the browser.
@@ -51,7 +53,9 @@ case "${1:-}" in
     exit 0 ;;
   --reset)
     # only for a session that went bad; it throws away the login
-    pkill -f -- "$OWN" 2>/dev/null; sleep 2
+    pkill -f -- "$OWN" 2>/dev/null
+    # a browser still flushing would write into the profile being removed
+    for i in $(seq 1 10); do pgrep -f -- "$OWN" >/dev/null || break; sleep 1; done
     rm -rf "$PROFILE" && echo "profile cleared: $PROFILE"
     exit 0 ;;
   --headed) HEADED=1 ;;
@@ -84,8 +88,12 @@ ensure_browser() {
     # offline with the record lost: the one complete revision here is the pin's, since
     # only this script installs into $BROWSERS and --upgrade removes every other one
     set -- "$1" pinned "$BROWSERS"/chromium-[0-9]*/INSTALLATION_COMPLETE
-    [ $# -eq 3 ] && [ -f "$3" ] && DIR=$(dirname "$3") &&
-      echo "cannot reach npm; using the one installed revision, $(basename "$DIR")."
+    if [ $# -eq 3 ] && [ -f "$3" ]; then
+      DIR=$(dirname "$3")
+      echo "could not resolve playwright@$1 through npm; using the one installed revision, $(basename "$DIR")."
+    elif [ "$1" = "$DEFAULT_PIN" ] && [ $# -eq 3 ]; then
+      DIR="$BROWSERS/$DEFAULT_REVISION"     # nothing installed yet: the default pin's own revision
+    fi
   fi
   [ -n "$DIR" ] || { echo "cannot resolve playwright@$1 (offline, or no such version)." >&2; exit 1; }
   if [ ! -f "$DIR/INSTALLATION_COMPLETE" ]; then

@@ -6,11 +6,13 @@
   python3 scripts/review_skills.py --selfcheck
 
 Prints one line per skill: name, the SKILL.md to read, and why. The skills come from the
-sanyuan-skills repo at the commit pinned in .github/workflows/review.yml (the same pin the CI
-review bot uses), fetched once into .review-skills/ (gitignored). If the fetch fails the line
-carries the GitHub URL instead, and the exit code is 2.
+sanyuan-skills repo at the commit pinned in .github/workflows/review.yml on the base branch (the
+same pin the CI review bot uses; a PR cannot repoint it at its own skills), fetched once into
+~/.cache/testcase-review-skills/ (outside the checkout, so a PR cannot plant one either). If the
+fetch fails the line carries the GitHub URL instead, and the exit code is 2.
 """
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -19,22 +21,33 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO = 'https://github.com/sanyuan0704/sanyuan-skills'
 SKILLS = ('code-review-expert', 'skill-review', 'skill-forge')
+CACHE = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'testcase-review-skills'
 
 
-def pin():
-    text = (ROOT / '.github/workflows/review.yml').read_text()
-    get = lambda key: re.search(rf'^\s*{key}:\s*(\S+)', text, re.M).group(1)
-    return get('SKILLS_REPO'), get('SKILLS_SHA')
+class Stop(Exception):
+    pass
+
+
+def pin(base):
+    """The pinned commit as the base branch has it: the PR under review cannot move it."""
+    r = subprocess.run(['git', 'show', f'{base}:.github/workflows/review.yml'], cwd=ROOT,
+                       capture_output=True, text=True)
+    m = re.search(r'^\s*SKILLS_SHA:\s*([0-9a-f]{40})\s*$', r.stdout, re.M)
+    if r.returncode or not m:
+        raise Stop(f'no SKILLS_SHA in {base}:.github/workflows/review.yml; run `git fetch origin main`')
+    return m.group(1)
 
 
 def is_skill_text(path):
-    # SKILL.md, references, agent metadata: what an agent reads. A skill's scripts are code.
-    return path.startswith(('.agents/skills/', 'skills/')) and not path.endswith('.py')
+    # SKILL.md, references, agent metadata: what an agent reads. A skill's scripts/ are code.
+    return path.startswith(('.agents/skills/', 'skills/')) and '/scripts/' not in path
 
 
 def plan(paths, fix=False):
     """[(skill, why)] for these changed paths, plus repo-local reminders."""
+    paths = ['.agents/' + p if p.startswith('skills/') else p for p in paths]
     out = [('code-review-expert', 'every change')]
     text = sorted(p for p in paths if is_skill_text(p))
     if text:
@@ -49,28 +62,35 @@ def plan(paths, fix=False):
     return out, notes
 
 
-def fetch(repo, sha):
+def fetch(sha):
     """Local folder holding skills/<name>/ at the pinned commit, or None if it cannot be fetched."""
-    dest = ROOT / '.review-skills' / sha[:12]
+    dest = CACHE / sha
     if all((dest / 'skills' / s / 'SKILL.md').is_file() for s in SKILLS):
         return dest
-    with tempfile.TemporaryDirectory() as t:
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as t:
         r = Path(t) / 'r'
-        for cmd in (['init', '-q', str(r)], ['-C', str(r), 'remote', 'add', 'origin', repo],
+        for cmd in (['init', '-q', str(r)], ['-C', str(r), 'remote', 'add', 'origin', REPO],
                     ['-C', str(r), 'sparse-checkout', 'set', *(f'skills/{s}' for s in SKILLS)],
                     ['-C', str(r), 'fetch', '-q', '--depth', '1', '--filter=blob:none', 'origin', sha],
                     ['-C', str(r), 'checkout', '-q', 'FETCH_HEAD']):
             if subprocess.run(['git', *cmd], capture_output=True).returncode != 0:
                 return None
+        shutil.rmtree(r / '.git')
         shutil.rmtree(dest, ignore_errors=True)
-        shutil.copytree(r / 'skills', dest / 'skills')
+        try:
+            os.rename(r, dest)              # atomic: a concurrent run sees all of it or none
+        except OSError:
+            pass                            # another run got there first; its copy is the same
     return dest
 
 
 def changed(base):
-    out = subprocess.run(['git', 'diff', '--name-only', f'{base}...HEAD'], cwd=ROOT,
-                         capture_output=True, text=True, check=True).stdout
-    return [p for p in out.splitlines() if p]
+    r = subprocess.run(['git', 'diff', '--name-only', f'{base}...HEAD'], cwd=ROOT,
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise Stop(f'cannot diff {base}...HEAD; run `git fetch origin main`, or pass --paths')
+    return [p for p in r.stdout.splitlines() if p]
 
 
 def selfcheck():
@@ -81,10 +101,11 @@ def selfcheck():
     assert names(['.agents/skills/goalrun/references/ledger-design.md'], fix=True) == \
         ['code-review-expert', 'skill-review', 'skill-forge']
     assert plan(['.agents/skills/goalrun/SKILL.md'])[1], 'pressure-test reminder'
+    assert plan(['skills/goalrun/SKILL.md'])[1], 'the symlinked spelling is the same file'
+    assert names(['.agents/skills/playwright-cdp/scripts/doc.mjs']) == ['code-review-expert']
     assert not plan(['.agents/skills/goalrun/SKILL.md',
                      '.agents/skills/goalrun/references/pressure-test.md'])[1]
-    repo, sha = pin()
-    assert repo.startswith('https://') and re.fullmatch(r'[0-9a-f]{40}', sha), (repo, sha)
+    assert re.fullmatch(r'[0-9a-f]{40}', pin('HEAD'))
     print('selfcheck ok')
     return 0
 
@@ -98,12 +119,16 @@ def main():
     a = ap.parse_args()
     if a.selfcheck:
         return selfcheck()
-    skills, notes = plan(a.paths or changed(a.base), a.fix)
-    repo, sha = pin()
-    local = fetch(repo, sha)
+    try:
+        skills, notes = plan(a.paths or changed(a.base), a.fix)
+        sha = pin(a.base)
+    except Stop as e:
+        print(e, file=sys.stderr)
+        return 2
+    local = fetch(sha)
     for name, why in skills:
-        where = (local / 'skills' / name / 'SKILL.md').relative_to(ROOT) if local else \
-            f'{repo}/blob/{sha}/skills/{name}/SKILL.md'
+        where = local / 'skills' / name / 'SKILL.md' if local else \
+            f'{REPO}/blob/{sha}/skills/{name}/SKILL.md'
         print(f'{name}\t{where}\t{why}')
     for n in notes:
         print(f'note\t{n}')

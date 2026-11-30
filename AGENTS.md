@@ -14,7 +14,7 @@ Agent skills for the requirement-to-ship pipeline, packaged for many agent hosts
 
 - `.agents/skills/<name>/`: `SKILL.md`, `references/`, `scripts/` (`skills/` is a symlink to it)
 - `.*-plugin/`, `package.json`, `gemini-extension.json`: host manifests
-- `docs/`, `README.md`: English, each with a `.vi.md` twin
+- `README.md`, `docs/how-it-works.md`: English, each with a `.vi.md` twin
 - `scripts/`: repo tools · `tests/`: packaging tests
 
 ## Build and test
@@ -29,7 +29,7 @@ Agent skills for the requirement-to-ship pipeline, packaged for many agent hosts
 2. Change code → add a test that fails before the change.
 3. Change `.agents/skills/goalrun/SKILL.md` → re-run `.agents/skills/goalrun/references/pressure-test.md` and update it.
 4. Change a `goalrun` command or flag → update `.agents/skills/testcase/SKILL.md` and `.agents/skills/docs-review/SKILL.md`.
-5. Change an English doc → update its `.vi.md` twin.
+5. Change `README.md` or `docs/how-it-works.md` → update its `.vi.md` twin.
 6. PR title in Conventional Commits (`fix`, `feat`, `!` for breaking). Release bumps the version from it; never edit versions by hand.
 
 ## Review
@@ -39,10 +39,10 @@ Agent skills for the requirement-to-ship pipeline, packaged for many agent hosts
 3. Apply each `note` line.
 
 Cannot run the script? Pick by hand from
-[sanyuan-skills](https://github.com/sanyuan0704/sanyuan-skills) at `SKILLS_SHA` in `.github/workflows/review.yml`:
+[sanyuan-skills](https://github.com/sanyuan0704/sanyuan-skills) at `SKILLS_SHA` in `.github/workflows/review.yml` on `main` (never the PR's copy):
 
 - Any change → `code-review-expert`
-- Non-`.py` file in `.agents/skills/` changed → also `skill-review`
+- File in `.agents/skills/` outside `scripts/` changed → also `skill-review`
 - You edit that file → also `skill-forge`
 
 ## Code Review Rules

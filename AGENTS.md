@@ -9,6 +9,26 @@ Agent skills for the requirement-to-ship pipeline (`testcase`, `goalrun`, `docs-
   `python3 -m unittest discover -s .agents/skills/goalrun/scripts -p 'test_run*.py'`.
   CI also runs `scripts/sync_plugins.py --check` and `tests/test_plugins.py`.
 
+## Before you review or fix
+
+This repo is itself a set of skills, so a review checks code and skill text with different
+skills. Find the ones this change needs:
+
+```sh
+python3 scripts/review_skills.py --base origin/main          # review
+python3 scripts/review_skills.py --base origin/main --fix    # review, then fix
+```
+
+Each output line is `skill <tab> SKILL.md to read <tab> why`. Read every listed `SKILL.md`
+and follow its workflow; `note` lines are repo checks to apply as well. The skills come from
+[sanyuan-skills](https://github.com/sanyuan0704/sanyuan-skills) at the commit pinned in
+`.github/workflows/review.yml`, the same pin the CI review bot uses.
+
+If you cannot run the script, apply its rule by hand: always `code-review-expert`; add
+`skill-review` when a file under `.agents/skills/` that is not a `.py` changed; add
+`skill-forge` when you will edit such a file. Read them at
+`https://github.com/sanyuan0704/sanyuan-skills/tree/<SKILLS_SHA>/skills/<name>/SKILL.md`.
+
 ## Code Review Rules
 
 ### goalrun must never report a false DONE

@@ -5,3 +5,6 @@
 .agents/skills/playwright-cdp/scripts/node_modules/
 .agents/skills/playwright-cdp/scripts/package-lock.json
 __pycache__/
+
+# review skills fetched by scripts/review_skills.py
+.review-skills/

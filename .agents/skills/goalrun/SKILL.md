@@ -96,7 +96,7 @@ row.**
    | The TC is | The row's `check` |
    | --- | --- |
    | automatable | the command running that test, by id or filter |
-   | not automatable | `MANUAL:<owner>` — ask the user who; never invent one. `MANUAL:<owner> @ <path>…` also binds the signature to those files: change them and the row waits for a new one. The paths must be inside the tree and not symlinks |
+   | not automatable | `MANUAL:<owner>` — ask the user who; never invent one. `MANUAL:<owner> @ <path>…` also binds the signature to those files: change them and the row waits for a new one. The paths must be inside the tree and not symlinks; quote one with spaces |
    | absent | the row should not exist yet; the requirement has not been through `testcase` |
 
    ⛔ **Never a `grep` over source code.** A search proves someone typed a word: delete the body

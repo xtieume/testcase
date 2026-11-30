@@ -17,7 +17,7 @@ and the lint refuses `\&\&` or `\|\|` outright.
 | ------ | --- |
 | `id` | Short, stable, unique, uppercase. Names the row in `--only`, `--sign`, `--verify`. |
 | `what` | The condition in one sentence, carrying its `REQ-` id. Printed in the table; hashed into a `MANUAL` signature. |
-| `check` | The command running the test that implements this requirement's `TC-`, or `MANUAL:<owner>` (`MANUAL:<owner> @ <path>…` also binds the signature to those files, which must be inside the tree and not symlinks). Exit 0 means the condition holds. Never empty, never a search over source code. |
+| `check` | The command running the test that implements this requirement's `TC-`, or `MANUAL:<owner>` (`MANUAL:<owner> @ <path>…` also binds the signature to those files, which must be inside the tree and not symlinks; quote a path with spaces). Exit 0 means the condition holds. Never empty, never a search over source code. |
 | `deliverable` | Optional path this row must have produced. `—`, `-` or empty means none. Not allowed on a `MANUAL` row — a row belongs to a decider or a file, not both. |
 | `break` | The edit that plants the exact defect `check` exists to catch — `path :: what it says :: what it should say`, or a bare path to delete the file. Made and put back by `--verify`. Waivable only with a reason (below). |
 

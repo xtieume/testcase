@@ -46,7 +46,7 @@ Exit 0 operation succeeded / checks pass, 1 not done, 2 misuse or broken ledger.
 """
 import stat
 import argparse, atexit, collections, datetime, fcntl, hashlib, json, os, re, shutil, \
-    signal, subprocess, sys, tempfile, time
+    shlex, signal, subprocess, sys, tempfile, time
 
 GOAL_DIR = os.path.join('.testcases', 'goalrun')
 LEDGER = os.path.join(GOAL_DIR, 'ledger.tsv')
@@ -71,7 +71,7 @@ RUNNER_RE = re.compile(r'\b(pytest|unittest|jest|vitest|mocha|rspec|phpunit|go\s
                        r'cargo\s+test|dotnet\s+test|mvn|gradle|npm\s+test|yarn\s+test|'
                        r'pnpm\s+test|bun\s+test|deno\s+test|playwright\s+test|cypress\s+run|'
                        r'ctest|swift\s+test|flutter\s+test|mix\s+test|sbt\s+test|bazel\s+test|'
-                       r'make\s+test|tox|nox)\b(?![.\w/-])')
+                       r'make\s+test|tox|nox)\b(?:-[\w-]+)?(?![.\w/])')
 # what a program that never got to run its tests says: the break made it unloadable rather than
 # wrong. Read only under an edit break — a deleting break is meant to make the import fail
 # ponytail: a list of spellings, not a parser. A crash spelled otherwise (PHP `Fatal error`, a
@@ -83,7 +83,7 @@ RUNNER_RE = re.compile(r'\b(pytest|unittest|jest|vitest|mocha|rspec|phpunit|go\s
 # that is gone. TypeError or KeyError are what wrong code does at run time, so a test that
 # raises one has caught the defect
 CRASH_RE = re.compile(r'^\s*(?:E\s+)?(?:NameError|ImportError|ModuleNotFoundError|AttributeError|'
-                      r'SyntaxError|IndentationError|TabError)\b|'
+                      r'SyntaxError|IndentationError|TabError)(?::|$)|^ImportError while importing |'
                       r'^\s*(?:ReferenceError: \S+ is not defined|Cannot find module|error\[E\d+\])|'
                       r'^\S+(?:\(\d+,\d+\):|:\d+:\d+ -|:\d+:(?:\d+:)?)\s*error(?: (?:TS|CS)\d+|: cannot find symbol)|'
                       r'^_+ ERROR collecting |^\S+\.go:\d+:\d+: undefined: ', re.MULTILINE)
@@ -307,7 +307,13 @@ def owner_of(row):
 def scope_of(row):
     """`MANUAL:<owner> @ <path> [<path>...]`: what the signature vouches for besides the
     wording. Change any of it and the signature no longer covers what is there."""
-    return row.check.partition(':')[2].partition(' @ ')[2].split() if row.check.startswith('MANUAL:') else []
+    if not row.check.startswith('MANUAL:'):
+        return []
+    text = row.check.partition(':')[2].partition(' @ ')[2]
+    try:
+        return shlex.split(text)            # "docs/Dark Mode.png" names one path
+    except ValueError:                      # an unclosed quote: scope_problem says so
+        return [text]
 
 
 def scope_problem(paths, cwd=None):
@@ -334,6 +340,8 @@ def scope_problem(paths, cwd=None):
 def scope_hash(paths, cwd=None):
     h = hashlib.sha256()
     for path in paths:
+        # the declaration itself: `@ dir` and `@ dir/x` are two different things to sign
+        h.update(f'scope\0{path}\0{os.path.isdir(os.path.join(cwd or ".", path))}\0'.encode())
         full = os.path.join(cwd or '.', path)
         found = [(path, full)]
         if os.path.isdir(full) and not os.path.islink(full):
@@ -348,7 +356,8 @@ def scope_hash(paths, cwd=None):
             # content, never size and mtime: a same-size edit must still go stale. A FIFO or
             # device is never opened (reading one blocks): its type stands for it
             mode = os.lstat(f).st_mode if os.path.lexists(f) else 0
-            mark = _digest(f) if stat.S_ISREG(mode) or stat.S_ISLNK(mode) else f'type:{stat.S_IFMT(mode)}'
+            mark = (f'{_digest(f)}:{mode & 0o7777:o}' if stat.S_ISREG(mode) else _digest(f)
+                    if stat.S_ISLNK(mode) else f'type:{stat.S_IFMT(mode)}')
             h.update(f'{relative}\0{mark}\0'.encode())
     return h.hexdigest()
 

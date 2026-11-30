@@ -1607,6 +1607,31 @@ def test_waiver_evidence_reads_junit_failure_totals():
     assert not goalrun.TEST_FAILED_RE.search('Tests run: 3, Failures: 0, Errors: 0')
 
 
+def test_manual_scope_hash_binds_the_declared_roots_modes_and_quoted_paths():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(os.path.join(tmp, 'dir'))
+        f = os.path.join(tmp, 'dir', 'x')
+        open(f, 'w').write('a')
+        assert goalrun.scope_hash(['dir'], tmp) != goalrun.scope_hash(['dir/x'], tmp), \
+            'narrowing the scope is a new thing to sign'
+        before = goalrun.scope_hash(['dir'], tmp)
+        os.chmod(f, 0o755)
+        assert goalrun.scope_hash(['dir'], tmp) != before, 'a mode change is a change'
+    row = goalrun.Row('UI', 'x', 'MANUAL:ann @ "docs/Dark Mode.png" src', '', '')
+    assert goalrun.scope_of(row) == ['docs/Dark Mode.png', 'src']
+    assert goalrun.owner_of(row) == 'ann'
+
+
+def test_runner_and_crash_spellings_hold_at_their_edges():
+    for cmd in ('pytest-3 -q', './pytest-wrapper -q', 'python3 -m pytest -q'):
+        assert goalrun.RUNNER_RE.search(cmd), cmd
+    for cmd in ('cat tox.ini', 'ls pytest.ini'):
+        assert not goalrun.RUNNER_RE.search(cmd), cmd
+    # captured application output is not the crash; the traceback's last line is
+    assert not goalrun.CRASH_RE.search('NameError handled normally\nE   assert 2 == 1')
+    assert goalrun.CRASH_RE.search("ImportError while importing test module '/t/test_a.py'")
+
+
 def test_manual_scope_must_stay_inside_the_tree_and_off_symlinks():
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, 'docs'))

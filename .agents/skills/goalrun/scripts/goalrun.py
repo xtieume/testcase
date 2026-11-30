@@ -91,7 +91,8 @@ CRASH_RE = re.compile(r'^\s*(?:E\s+)?(?:NameError|ImportError|ModuleNotFoundErro
 # shows none of them (a `cd` that failed, a missing binary) is not a test that went red
 TEST_FAILED_RE = re.compile(r'(?<!\d)[1-9]\d*\s+(failed|failing|failures?)\b|\bFAILED\b|'
                             r'AssertionError|^E\s+assert\b|failures=[1-9]|\bnot ok \d|'
-                            r'Tests?:\s+[1-9]\d* failed|--- FAIL:|✕|✗|Failed:\s*[1-9]', re.M)
+                            r'Tests?:\s+[1-9]\d* failed|--- FAIL:|✕|✗|Failed:\s*[1-9]|'
+                            r'(?i:\bfailures:\s*[1-9])|<<< FAILURE!', re.M)
 # notes run_check writes when a check ran nothing; a red of that kind is not a test going red
 RAN_NOTHING = ('the test runner printed nothing', 'ran no test (')
 
@@ -338,14 +339,17 @@ def scope_hash(paths, cwd=None):
         if os.path.isdir(full) and not os.path.islink(full):
             found = []
             for top, dirs, files in os.walk(full):
-                # everything the human named, build output included; only git's own store
-                # changes under a signature without the work changing
-                dirs[:] = sorted(d for d in dirs if d != '.git')
+                # everything the human named, build output included; only git's store and
+                # goalrun's own state (the signoff being written) change without the work
+                dirs[:] = sorted(d for d in dirs if d not in ('.git', '.testcases'))
                 found += [(os.path.relpath(os.path.join(top, n), cwd or '.'), os.path.join(top, n))
                           for n in sorted(files)]
         for relative, f in found:
-            # content, never size and mtime: a same-size edit must still go stale
-            h.update(f'{relative}\0{_digest(f)}\0'.encode())
+            # content, never size and mtime: a same-size edit must still go stale. A FIFO or
+            # device is never opened (reading one blocks): its type stands for it
+            mode = os.lstat(f).st_mode if os.path.lexists(f) else 0
+            mark = _digest(f) if stat.S_ISREG(mode) or stat.S_ISLNK(mode) else f'type:{stat.S_IFMT(mode)}'
+            h.update(f'{relative}\0{mark}\0'.encode())
     return h.hexdigest()
 
 

@@ -1589,6 +1589,24 @@ def test_manual_scope_hashes_build_folders_it_names():
         assert goalrun.scope_hash(['review'], tmp) != before
 
 
+def test_manual_scope_over_the_root_ignores_goalrun_state_and_pipes():
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, 'page.html'), 'w').write('a')
+        os.makedirs(os.path.join(tmp, '.testcases', 'goalrun'))
+        before = goalrun.scope_hash(['.'], tmp)
+        # signing writes signoff.tsv under the scope: that must not stale the signature
+        open(os.path.join(tmp, '.testcases', 'goalrun', 'signoff.tsv'), 'w').write('x')
+        assert goalrun.scope_hash(['.'], tmp) == before
+        os.mkfifo(os.path.join(tmp, 'pipe'))
+        goalrun.scope_hash(['.'], tmp)          # returns: a FIFO is not opened
+
+
+def test_waiver_evidence_reads_junit_failure_totals():
+    for text in ('Tests run: 1, Failures: 1, Errors: 0', 'testFoo(AppTest)  Time elapsed: 0.1 s  <<< FAILURE!'):
+        assert goalrun.TEST_FAILED_RE.search(text), text
+    assert not goalrun.TEST_FAILED_RE.search('Tests run: 3, Failures: 0, Errors: 0')
+
+
 def test_manual_scope_must_stay_inside_the_tree_and_off_symlinks():
     with tempfile.TemporaryDirectory() as tmp:
         os.makedirs(os.path.join(tmp, 'docs'))

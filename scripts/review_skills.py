@@ -20,7 +20,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+# the checkout under review, wherever this file runs from (AGENTS.md runs main's copy via stdin)
+ROOT = Path(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True,
+                           text=True).stdout.strip() or '.')
 REPO = 'https://github.com/sanyuan0704/sanyuan-skills'
 SKILLS = ('code-review-expert', 'skill-review', 'skill-forge')
 CACHE = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'testcase-review-skills'
@@ -77,11 +79,12 @@ def fetch(sha):
             if subprocess.run(['git', *cmd], capture_output=True).returncode != 0:
                 return None
         shutil.rmtree(r / '.git')
-        shutil.rmtree(dest, ignore_errors=True)
         try:
             os.rename(r, dest)              # atomic: a concurrent run sees all of it or none
-        except OSError:
-            pass                            # another run got there first; its copy is the same
+        except OSError:                     # dest exists: another run's copy, or a broken one
+            if not all((dest / 'skills' / s / 'SKILL.md').is_file() for s in SKILLS):
+                shutil.rmtree(dest, ignore_errors=True)
+                os.rename(r, dest)
     return dest
 
 

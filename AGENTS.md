@@ -34,11 +34,11 @@ Agent skills for the requirement-to-ship pipeline, packaged for many agent hosts
 
 ## Review
 
-1. Run `python3 scripts/review_skills.py --base origin/main` (`--fix` if you will edit skills).
+1. Run main's copy, never the PR's: `git show origin/main:scripts/review_skills.py | python3 - --base origin/main` (`--fix` if you will edit skills).
 2. Read each `SKILL.md` it prints. Follow it.
 3. Apply each `note` line.
 
-Cannot run the script? Pick by hand from
+Cannot run it, or `main` has no copy yet? Pick by hand from
 [sanyuan-skills](https://github.com/sanyuan0704/sanyuan-skills) at `SKILLS_SHA` in `.github/workflows/review.yml` on `main` (never the PR's copy):
 
 - Any change → `code-review-expert`

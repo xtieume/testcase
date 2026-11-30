@@ -5,4 +5,3 @@
 .agents/skills/playwright-cdp/scripts/node_modules/
 .agents/skills/playwright-cdp/scripts/package-lock.json
 __pycache__/
-

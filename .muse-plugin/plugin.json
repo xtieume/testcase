@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "name": "testcase",
-  "displayName": "testcase",
+  "name": "proveit",
+  "displayName": "proveit",
   "version": "1.17.5",
-  "description": "Agent skills for requirements review, test cases, verified implementation, prompt normalization, and Notion/Slack capture.",
+  "description": "Agent skills that won't call work done until a check proves it: spec to tests to shipped code, and every test shown to catch the bug it guards.",
   "compat": {
     "source": "native",
     "manifestDir": ".muse-plugin"

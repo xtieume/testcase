@@ -1,4 +1,4 @@
-name: testcase
+name: proveit
 version: 1.17.5
-description: Requirements review, test cases, and verified implementation skills for Hermes Agent
+description: Agent skills that won't call work done until a check proves it: spec to tests to shipped code, and every test shown to catch the bug it guards.
 author: xtieume

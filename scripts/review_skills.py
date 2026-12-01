@@ -8,7 +8,7 @@
 Prints one line per skill: name, the SKILL.md to read, and why. The skills come from the
 sanyuan-skills repo at the commit pinned in .github/workflows/review.yml on the base branch (the
 same pin the CI review bot uses; a PR cannot repoint it at its own skills), fetched once into
-~/.cache/testcase-review-skills/ (outside the checkout, so a PR cannot plant one either). If the
+~/.cache/proveit-review-skills/ (outside the checkout, so a PR cannot plant one either). If the
 fetch fails the line carries the GitHub URL instead, and the exit code is 2.
 """
 import argparse
@@ -25,7 +25,7 @@ ROOT = Path(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_outp
                            text=True).stdout.strip() or '.')
 REPO = 'https://github.com/sanyuan0704/sanyuan-skills'
 SKILLS = ('code-review-expert', 'skill-review', 'skill-forge')
-CACHE = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'testcase-review-skills'
+CACHE = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'proveit-review-skills'
 
 
 class Stop(Exception):

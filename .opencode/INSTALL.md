@@ -1,6 +1,6 @@
-# Installing testcase for OpenCode
+# Installing proveit for OpenCode
 
-testcase uses OpenCode's native skill discovery; no JavaScript plugin or package
+proveit uses OpenCode's native skill discovery; no JavaScript plugin or package
 dependency is needed.
 
 ## Global installation
@@ -37,7 +37,7 @@ load `testcase` or ask `write test cases for spec.md`.
 ## Update and uninstall
 
 Run `git -C ~/.config/opencode/testcase pull --ff-only` and restart OpenCode.
-Link any newly added skill folders. To uninstall, remove only the testcase links
+Link any newly added skill folders. To uninstall, remove only the proveit links
 you created in the skill directory.
 
 Reference: [OpenCode Agent Skills](https://opencode.ai/docs/skills/).

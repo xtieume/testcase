@@ -377,6 +377,37 @@ global.document={getElementById(id){return id==='report-data'?{textContent:JSON.
         self.assertEqual(item['file'], 'artifacts/R1/TC-1/shot #1?v=2.png')
         self.assertEqual(item['src'], 'artifacts/R1/TC-1/shot%20%231%3Fv%3D2.png')
 
+    def test_failed_whole_ledger_verify_is_not_labeled_as_subset(self):
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'REQ-CART\tCart keeps items\tpython3 -c "assert open(\'feature.txt\').read() == \'old\\n\'"\t-\tfeature.txt :: old :: broken\n'
+            'REQ-PRICE\tPrice shows discount\tfalse\t-\tfeature.txt :: old :: broken\n')
+        self.cli('--run', 'shop', '--token', self.token, '--verify', code=1)
+        runs = self.history()
+        self.assertEqual(runs[-1]['rows'], {'REQ-CART': 'VERIFIED', 'REQ-PRICE': 'FAIL'})
+        self.assertFalse(runs[-1]['subset'])
+        out = self.cli('report', 'shop', '--format', 'md')
+        self.assertIn('**NOT DONE**', out.stdout)
+        self.assertIn('exited nonzero', out.stdout)
+        self.assertNotIn('measured a subset', out.stdout)
+
+    def test_publish_refuses_store_overwrite_through_external_symlink_parent(self):
+        self.run_checks(1)
+        history_before = (self.folder() / 'history.jsonl').read_bytes()
+        with tempfile.TemporaryDirectory() as outside:
+            link = Path(outside) / 'run-link'
+            link.symlink_to(self.folder())
+            out = self.cli('report', 'shop', '--out', str(link / 'history.jsonl'), code=2)
+            self.assertIn('store state', out.stderr)
+        self.assertEqual((self.folder() / 'history.jsonl').read_bytes(), history_before)
+
+    def test_report_and_evidence_reject_lifecycle_flags(self):
+        self.run_checks(1)
+        for action, extra in (('report', ('--token', 'bogus')), ('report', ('--phase', 'build')),
+                              ('evidence', ('--failure', 'X'))):
+            with self.subTest(action=action, extra=extra):
+                out = self.cli(action, 'shop', *extra, code=2)
+                self.assertIn('not supported', out.stderr)
+
     def test_abbreviated_report_flags_are_rejected(self):
         for action, option in (('inspect', '--form=md'), ('evidence', '--evi'), ('report', '--lan=vi')):
             with self.subTest(action=action, option=option):

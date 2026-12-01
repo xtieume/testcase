@@ -808,6 +808,7 @@ class Session:
         result = self.result()
         result.update({'exit_code': code, 'state': 'completed', 'fingerprint': after,
                        'inputs_changed': self.before != after, 'log': log_path,
+                       'verify_scope': self.args.verify,
                        'whole_ledger_verified': code == 0 and self.args.verify == '' and self.before == after})
         self.publish(result)
         atomic_json(self.store, os.path.join(self.evidence_dir, self.evidence_id + '.json'), result)
@@ -944,15 +945,17 @@ def lifecycle(engine, argv):
     parser.add_argument('--evidence', action='store_true', help='report: include evidence, fail when any is missing')
     parser.add_argument('--only', metavar='A,B', help='report/evidence: these rows only')
     a = parser.parse_args(argv)
+    all_flags = {'--goal', '--spec', '--owner', '--token', '--expected-generation',
+                 '--phase', '--next', '--note', '--failure',
+                 '--format', '--lang', '--out', '--evidence', '--only'}
     report_flags = {'--format', '--lang', '--out', '--evidence', '--only'}
-    if a.action == 'report':
-        supported = report_flags
-    elif a.action == 'evidence':
-        supported = {'--only'}
-    else:
-        supported = set()
     supplied = {arg.split('=', 1)[0] for arg in argv if arg.startswith('--')}
-    unsupported = (supplied & report_flags) - supported
+    if a.action == 'report':
+        unsupported = (supplied & all_flags) - report_flags
+    elif a.action == 'evidence':
+        unsupported = (supplied & all_flags) - {'--only'}
+    else:
+        unsupported = supplied & report_flags
     if unsupported:
         parser.error(f"{', '.join(sorted(unsupported))} not supported for {a.action}")
     store = Store()

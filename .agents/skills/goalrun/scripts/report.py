@@ -187,10 +187,11 @@ def record(view, result, root, safe=None):
     run_dir = paths['run_dir']
     argv = result.get('argv') or []
     has_flag = lambda flag: any(a == flag or a.startswith(flag + '=') for a in argv)
+    subset_verify = (bool(result['verify_scope']) if 'verify_scope' in result
+                     else has_flag('--verify') and not result.get('whole_ledger_verified'))
     entry = {'at': result.get('at') or time.time(), 'commit': _commit(root),
              'mode': 'verify' if has_flag('--verify') else 'only' if has_flag('--only') else 'all',
-             'subset': has_flag('--only') or (has_flag('--verify') and not result.get('whole_ledger_verified'))
-                       or not result.get('rows'),
+             'subset': has_flag('--only') or subset_verify or not result.get('rows'),
              'exit_code': result.get('exit_code'),
              'fingerprint': result.get('fingerprint'), 'inputs_changed': result.get('inputs_changed', False),
              'rows': {k: v.get('status') for k, v in (result.get('rows') or {}).items()},

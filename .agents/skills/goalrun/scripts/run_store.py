@@ -335,15 +335,17 @@ class ReportFiles:
 
     def publish(self, path, text, external=False):
         full = os.path.abspath(os.fspath(path))
-        try:
-            in_runs = os.path.commonpath((self.store.runs, full)) == self.store.runs
-        except ValueError:
-            in_runs = False
-        if in_runs:
-            name = os.path.basename(full)
-            if os.path.dirname(full) != self.run_dir or name in self.RESERVED_FILES or \
-                    name in self.RESERVED_DIRS or (name.startswith('translations.') and name.endswith('.json')):
-                raise RunError(f'refusing to overwrite run store state: {path}')
+        resolved = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
+        for candidate in (full, resolved):
+            try:
+                in_runs = os.path.commonpath((self.store.runs, candidate)) == self.store.runs
+            except ValueError:
+                in_runs = False
+            if in_runs:
+                name = os.path.basename(candidate)
+                if os.path.dirname(candidate) != self.run_dir or name in self.RESERVED_FILES or \
+                        name in self.RESERVED_DIRS or (name.startswith('translations.') and name.endswith('.json')):
+                    raise RunError(f'refusing to overwrite run store state: {path}')
         self.store.atomic_text(path, text, external=external, mode=0o644)
 
     @staticmethod

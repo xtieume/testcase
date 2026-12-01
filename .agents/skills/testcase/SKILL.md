@@ -118,7 +118,7 @@ tests one implementation, not one requirement.
 
 Step 7's test writes the files to `$GOALRUN_ARTIFACTS/<ID>/` unless the user asked for another way. Outside a named run, when `$GOALRUN_ARTIFACTS` is unset, use `$TESTCASE_DIR/artifacts/<ID>/` and say that evidence is managed by goalrun only inside a named run.
 
-The generated `report --evidence` and `evidence` commands check the files (`../goalrun/references/report.md`). Only `report` takes `--format`, `--lang`, `--out` and `--evidence`; both take `--only`. Other lifecycle actions reject those flags.
+Goalrun's `report --evidence` and `evidence` commands check the files (`../goalrun/references/report.md`). Only `report` takes `--format`, `--lang`, `--out` and `--evidence`; both take `--only`. Other lifecycle actions reject those flags. Empty `--only` selections are errors; a subset or a latest command that measured no rows never yields a DONE page.
 
 **Output language** — match the requirement input (Japanese spec → Japanese cases) unless asked otherwise.
 

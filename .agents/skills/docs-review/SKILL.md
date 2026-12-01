@@ -23,7 +23,8 @@ paths. Use a named run, or `goalrun.py init <id> --goal ... --spec <path>` befor
 paths in this skill's references. `goalrun.py report <id>` renders the run's checks as a page;
 this skill's own report stays in `DOCS_REVIEW_DIR`. Formatting flags (`--format`, `--lang`,
 `--out`, `--evidence`) apply only to `report`; `--only` applies to `report` and `evidence`,
-and other lifecycle actions reject those flags.
+and other lifecycle actions reject those flags. Empty `--only` selections are errors; a subset
+or a latest command that measured no rows never yields a DONE page.
 
 ## Files in this skill
 

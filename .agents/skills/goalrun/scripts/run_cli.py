@@ -684,10 +684,7 @@ class Session:
         self.evidence_dir = store._safe(os.path.join(self.view['paths']['run_dir'], 'evidence'))
         os.makedirs(self.evidence_dir, exist_ok=True)
         # checks leave screenshots, videos, logs... here; finish() files them under the run's number
-        artifacts = store._safe(os.path.join(report.artifacts_dir(self.view['paths']['run_dir']), 'current'))
-        if os.path.isdir(artifacts):
-            shutil.rmtree(artifacts)
-        os.makedirs(artifacts, exist_ok=True)
+        artifacts = store.reports(self.view['paths']['run_dir']).start_session()
         os.environ['GOALRUN_ARTIFACTS'] = artifacts
         self.evidence_id = str(uuid.uuid4())
         self.rows = {}

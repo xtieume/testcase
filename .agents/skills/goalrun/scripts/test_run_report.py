@@ -55,6 +55,127 @@ class ReportTests(unittest.TestCase):
         path = self.folder() / 'history.jsonl'
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def test_capture_references_are_confined_to_their_numbered_directory(self):
+        import report
+        from run_store import RunError
+        run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'VERIFIED'},
+               'cases': {'TC-1': {'req': 'A', 'evidence': ['FILE']}},
+               'artifacts': {'TC-1': ['../../goalrun/ledger.tsv']}}
+        with self.assertRaises(RunError):
+            report.build([run], evidence=True, run_dir=str(self.folder()))
+
+    def test_evidence_totals_and_rows_share_one_filesystem_snapshot(self):
+        import report
+        from unittest.mock import patch
+        capture = self.folder() / 'artifacts/R1/TC-1/proof.log'
+        capture.parent.mkdir(parents=True)
+        capture.write_text('PASS one test\n')
+        run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'VERIFIED'},
+               'cases': {'TC-1': {'req': 'A', 'evidence': ['LOG']}},
+               'artifacts': {'TC-1': ['TC-1/proof.log']}}
+        original = report.os.path.isfile
+        def disappear_after_first_probe(path):
+            exists = original(path)
+            if os.fspath(path) == str(capture) and exists:
+                capture.unlink()
+            return exists
+        with patch.object(report.os.path, 'isfile', side_effect=disappear_after_first_probe):
+            model = report.build([run], evidence=True, run_dir=str(self.folder()))
+        have = sum(r['have'] for r in model['rows'])
+        self.assertEqual(model['runs'][-1]['have'], have)
+        self.assertEqual(have, sum(bool(e['file']) for r in model['rows'] for e in r['ev_now']))
+        self.assertEqual(model['done'], have == model['runs'][-1]['need'])
+
+    def test_report_snapshots_wait_for_history_and_artifact_publication(self):
+        import report
+        import io
+        import threading
+        from contextlib import redirect_stdout
+        from run_store import Store
+        from unittest.mock import patch
+        self.run_checks(1)
+        current = self.folder() / 'artifacts/current'
+        (current / 'TC-CART-001.png').write_text('fresh')
+        store = Store(self.root)
+        publishing, release, read_done = threading.Event(), threading.Event(), threading.Event()
+        errors = []
+        replace = report.os.replace
+        def paused_replace(source, target):
+            if os.fspath(target).endswith('history.jsonl'):
+                publishing.set()
+                if not release.wait(10):
+                    raise TimeoutError('publication was never released')
+            return replace(source, target)
+        def execute(action, completed=None):
+            try:
+                action()
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                if completed:
+                    completed.set()
+        writer = threading.Thread(target=execute, args=(
+            lambda: report.record(store.inspect('shop'), {}, str(self.root)),))
+        reader = threading.Thread(target=execute, args=(
+            lambda: report.command(store, 'shop', 'report'), read_done))
+        with patch.object(report.os, 'replace', side_effect=paused_replace), redirect_stdout(io.StringIO()):
+            writer.start()
+            try:
+                self.assertTrue(publishing.wait(10))
+                reader.start()
+                self.assertFalse(read_done.wait(.2), 'reader crossed an unfinished storage transaction')
+            finally:
+                release.set()
+                writer.join(10)
+                if reader.ident is not None:
+                    reader.join(10)
+        self.assertFalse(writer.is_alive())
+        self.assertFalse(reader.is_alive())
+        self.assertEqual(errors, [])
+
+    @unittest.skipUnless(shutil.which('node'), 'optional JavaScript renderer check needs Node')
+    def test_every_renderer_field_is_text_at_the_html_boundary(self):
+        import report
+        from html.parser import HTMLParser
+        payload = '\"><probe-unsafe data-x="injected">'
+        run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'PASS'},
+               'cases': {'TC-1': {'req': 'A', 'evidence': ['IMG']}},
+               'artifacts': {'TC-1': ['TC-1/a.png']}}
+        model = report.build([run], evidence=True)
+        model.update(goal=payload, n=payload)
+        model['runs'][0].update({k: payload for k in model['runs'][0] if k not in ('at', 'mode')})
+        row = model['rows'][0]
+        row.update(id=payload, what=payload, area=payload, tc=payload)
+        row['now'] = {'status': payload, 'verify': payload}
+        row['ev_now'][0].update(tc=payload, src=payload + '.png', text=payload)
+        def poison(value):
+            return {k: poison(v) for k, v in value.items()} if isinstance(value, dict) else payload
+        page = report.render_html(model, poison(report.LABELS['en']), 'en', payload)
+        data = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+        script = page.split('<script>')[1].split('</script>')[0]
+        harness = '''
+const data=JSON.parse(process.argv[1]);
+const elements={app:{},pv:{style:{},classList:{toggle(){}}}};
+let thumb;
+global.document={getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:elements[id]},
+ querySelector(){return {}},querySelectorAll(selector){if(selector==='tr[data-id] .th'){
+ thumb={closest(){return {dataset:{id:data.rows[0].id}}}};return [thumb]}return []},addEventListener(){}};
+global.innerWidth=1200;global.innerHeight=800;
+'''
+        harness += script + '\nthumb.onmouseenter({clientX:0,clientY:0});\nconsole.log(JSON.stringify([elements.app.innerHTML,elements.pv.innerHTML]));'
+        out = subprocess.run(['node', '-e', harness, data], capture_output=True, text=True, check=True)
+        class Tags(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.tags = []
+            def handle_starttag(self, tag, attrs):
+                self.tags.append(tag)
+        for rendered in json.loads(out.stdout):
+            parser = Tags()
+            parser.feed(rendered)
+            self.assertNotIn('probe-unsafe', parser.tags)
+            self.assertIn('&lt;probe-unsafe', rendered)
+
     def test_unverified_passes_never_claim_done(self):
         import report
         run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'PASS'}}
@@ -138,12 +259,27 @@ class ReportTests(unittest.TestCase):
         current.mkdir(parents=True)
         (current / 'TC-1.png').write_text('fresh')
         store = Store(self.root)
-        with patch.object(report.os, 'makedirs', side_effect=OSError('disk full')):
+        real_makedirs = os.makedirs
+        def fail_current(path, *args, **kwargs):
+            if os.path.realpath(path) == str(current):
+                raise OSError('disk full')
+            return real_makedirs(path, *args, **kwargs)
+        with patch.object(report.os, 'makedirs', side_effect=fail_current):
             with self.assertRaisesRegex(OSError, 'disk full'):
                 report.record(store.inspect('shop'), {}, str(self.root))
         self.assertTrue((current / 'TC-1.png').is_file())
         self.assertFalse((self.folder() / 'artifacts/R1').exists())
         self.assertEqual(self.history(), [])
+
+    def test_published_page_is_readable_while_state_stays_private(self):
+        self.run_checks(1)
+        self.cli('report', 'shop', '--lang', 'vi')
+        page_mode = (self.folder() / 'report.vi.html').stat().st_mode & 0o777
+        history_mode = (self.folder() / 'history.jsonl').stat().st_mode & 0o777
+        cache_mode = (self.folder() / 'translations.vi.json').stat().st_mode & 0o777
+        self.assertEqual(page_mode, 0o644)
+        self.assertEqual(history_mode, 0o600)
+        self.assertEqual(cache_mode, 0o600)
 
     def test_abbreviated_report_flags_are_rejected(self):
         for action, option in (('inspect', '--form=md'), ('evidence', '--evi'), ('report', '--lan=vi')):
@@ -342,6 +478,55 @@ global.document={getElementById(id){return id==='report-data'?{textContent:JSON.
         run = {'n': 1, 'mode': 'verify', 'subset': True, 'ledger': [['A', 'a']],
                'rows': {'A': 'VERIFIED'}, 'fingerprint': {'source': 'same'}}
         self.assertFalse(report.build([run])['done'])
+
+    def test_lint_without_measurements_never_claims_done(self):
+        import report
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'REQ-CART\tCart keeps items after reload\t'
+            'python3 -c "assert open(\'feature.txt\').read() == \'old\\n\'"\t-\t'
+            'feature.txt :: old :: broken\n')
+        self.cli('--run', 'shop', '--token', self.token, '--verify')
+        self.assertTrue(report.build(self.history())['done'])
+        self.cli('--run', 'shop', '--token', self.token, '--lint-ledger')
+        runs = self.history()
+        self.assertEqual(runs[-1]['rows'], {})
+        self.assertFalse(report.build(runs)['done'])
+        self.assertTrue(runs[-1]['subset'])
+        # Old records written before this guard still must not claim completion.
+        runs[-1]['subset'] = False
+        self.assertFalse(report.build(runs)['done'])
+
+    def test_sign_without_measurements_is_recorded_as_a_subset(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'REQ-CART\tCart accepted\tMANUAL:alice\t-\t\n')
+        self.cli('--run', 'shop', '--token', self.token, '--sign', 'REQ-CART', '--who', 'alice')
+        run = self.history()[-1]
+        self.assertEqual(run['rows'], {})
+        self.assertTrue(run['subset'])
+
+    @unittest.skipUnless(shutil.which('node'), 'optional JavaScript renderer check needs Node')
+    def test_mkv_evidence_uses_a_video_thumbnail(self):
+        import report
+        run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'PASS'},
+               'cases': {'TC-1': {'req': 'A', 'evidence': ['VID']}},
+               'artifacts': {'TC-1': ['TC-1/capture.MKV']}}
+        model = report.build([run], evidence=True)
+        model['rows'][0]['ev_now'][0]['src'] = 'artifacts/R1/TC-1/capture.MKV'
+        page = report.render_html(model, report.LABELS['en'], 'en', 'shop')
+        data = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+        script = page.split('<script>')[1].split('</script>')[0]
+        harness = '''
+const data=JSON.parse(process.argv[1]);
+const app={};
+global.document={getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:app},
+ querySelector(){return {}},querySelectorAll(){return []},addEventListener(){}};
+'''
+        out = subprocess.run(['node', '-e', harness + script + '\nconsole.log(app.innerHTML);', data],
+                             capture_output=True, text=True, check=True)
+        self.assertIn('class="th vid good"', out.stdout)
+        self.assertIn('<video src="artifacts/R1/TC-1/capture.MKV#t=60"', out.stdout)
 
     # --- history -----------------------------------------------------------------------
     def test_nonreport_actions_reject_report_flags_even_at_default_values(self):

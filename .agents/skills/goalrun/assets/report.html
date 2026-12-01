@@ -69,108 +69,88 @@ td code{white-space:nowrap}.th video{width:100%;height:100%;object-fit:cover;dis
 <script>
 (function(){
 const D=JSON.parse(document.getElementById('report-data').textContent),L=D.labels;
+// Only this helper can create markup; every interpolated data value is escaped.
+class Markup{constructor(value){this.value=value}}
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const encode=value=>value instanceof Markup?value.value:Array.isArray(value)?value.map(encode).join(''):esc(value);
+const html=(parts,...values)=>new Markup(parts.reduce((out,part,i)=>out+(i?encode(values[i-1]):'')+part,''));
+const mount=(element,markup)=>{if(!(markup instanceof Markup))throw new TypeError('Expected template markup');element.innerHTML=markup.value};
 const TONE={PASS:'ok',VER:'ok',FAIL:'err',HOL:'warn',WAIT:'warn',UNV:'mut',MAN:'mut'};
 const KINDS=['IMG','VID','LOG','API','FILE'];
-const bd=(s,extra)=>!s||s==='—'?'<span class="mut">—</span>':'<b class="bd t-'+(TONE[s]||'err')+(extra||'')+'">'+esc(s)+'</b>';
-const kb=k=>'<b class="bd '+(KINDS.includes(k)?'k-'+k:'k-other')+'">'+esc(k)+'</b>';
+const bd=(s,extra='',label=s)=>!s||s==='—'?html`<span class="mut">—</span>`:html`<b class="bd t-${TONE[s]||'err'}${extra}">${label}</b>`;
+const kb=k=>html`<b class="bd ${KINDS.includes(k)?'k-'+k:'k-other'}">${k}</b>`;
 const runs=D.runs,cur=runs[runs.length-1],prev=runs.length>1?runs[runs.length-2]:null;
 const T=r=>r.time||'';
-const dl=(a,b,up)=>{const d=b-a;if(!d)return'<span class="mut">± 0</span>';const good=up===false?d<0:d>0;return'<span class="s '+(good?'ok':'warn')+'">'+(d>0?'▲':'▼')+' '+Math.abs(d)+'</span>'};
-const panel=(id,title,body,meta,wide)=>'<section class="panel'+(wide?' wide':'')+'"><header><b>'+id+'</b><h2>'+esc(title)+'</h2>'+(meta?'<small>'+meta+'</small>':'')+'</header><div class="pb">'+body+'</div></section>';
+const dl=(a,b,up)=>{const d=b-a;if(!d)return html`<span class="mut">± 0</span>`;const good=up===false?d<0:d>0;return html`<span class="s ${good?'ok':'warn'}">${d>0?'▲':'▼'} ${Math.abs(d)}</span>`};
+const panel=(id,title,body,meta,wide)=>html`<section class="panel${wide?' wide':''}"><header><b>${id}</b><h2>${title}</h2>${meta?html`<small>${meta}</small>`:''}</header><div class="pb">${body}</div></section>`;
 const rows=D.rows,R='R';
 const regress=rows.filter(r=>r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL');
 const fixed=rows.filter(r=>r.prev&&r.prev.status==='FAIL'&&r.now.status==='PASS');
 const added=prev?rows.filter(r=>!r.prev):[];
 const missing=r=>D.evidence&&r.have<r.need;
-let h='';
-h+='<div class="top">'+esc(L.generated)+' '+esc(D.generated_time)+'</div>';
-h+='<h1>'+esc(L.title)+': '+esc(D.run_id)+'</h1>';
-h+='<p class="sub">'+(D.goal?esc(D.goal)+' · ':'')+R+cur.n+' '+esc(L.runs_of)+' '+runs.length+' · '+cur.req+' REQ · '+cur.tc+' TC</p>';
-// legend
-const lg=Object.entries(L.legend).map(([k,v])=>'<span><b class="'+(TONE[k]?'t-'+TONE[k]:'')+'">'+esc(k)+'</b> '+esc(v)+'</span>');
-h+='<div class="legend3">'+lg.join('')+'</div>';
-// stats
-const cell=(k,v,p,up)=>'<div class="stat"><label>'+k+'</label><span>'+v+'</span>'+(prev?'<small>'+R+prev.n+': '+p+' '+dl(p,v,up)+'</small>':'')+'</div>';
-let st=cell('REQ',cur.req,prev&&prev.req)+cell('TC',cur.tc,prev&&prev.tc)+cell('PASS',cur.pass,prev&&prev.pass)+cell('FAIL',cur.fail,prev&&prev.fail,false)+cell('HOL',cur.hol,prev&&prev.hol,false)+cell('WAIT',cur.wait,prev&&prev.wait,false);
-if(D.evidence)st+='<div class="stat"><label>'+esc(L.evidence_col)+'</label><span>'+cur.have+'/'+cur.need+'</span>'+(prev?'<small>'+R+prev.n+': '+prev.have+'/'+prev.need+' '+dl(prev.have,cur.have)+'</small>':'')+'</div>';
-h+='<div class="stats" style="grid-template-columns:repeat('+(D.evidence?7:6)+',1fr)">'+st+'</div><div class="grid">';
+const sections=[];
+const lg=Object.entries(L.legend).map(([k,v])=>html`<span><b class="${TONE[k]?'t-'+TONE[k]:''}">${k}</b> ${v}</span>`);
+const cell=(k,v,p,up)=>html`<div class="stat"><label>${k}</label><span>${v}</span>${prev?html`<small>${R}${prev.n}: ${p} ${dl(p,v,up)}</small>`:''}</div>`;
+const stats=[cell('REQ',cur.req,prev&&prev.req),cell('TC',cur.tc,prev&&prev.tc),cell('PASS',cur.pass,prev&&prev.pass),cell('FAIL',cur.fail,prev&&prev.fail,false),cell('HOL',cur.hol,prev&&prev.hol,false),cell('WAIT',cur.wait,prev&&prev.wait,false)];
+if(D.evidence)stats.push(html`<div class="stat"><label>${L.evidence_col}</label><span>${cur.have}/${cur.need}</span>${prev?html`<small>${R}${prev.n}: ${prev.have}/${prev.need} ${dl(prev.have,cur.have)}</small>`:''}</div>`);
 // A verdict
-const vr=(n,cls,badge,text)=>n?'<div class="vr"><span class="n s '+cls+'">'+n+'</span>'+badge+'<span>'+text+'</span></div>':'';
-let a='<div class="verdict2"><div class="vh">'+bd(D.done?'PASS':'FAIL','').replace(/>(PASS|FAIL)</,'>'+esc(D.done?L.done:L.not_done)+'<')+'<span class="mut">'+R+cur.n+' · '+T(cur)+'</span></div>';
-a+=vr(cur.fail,'err',bd('FAIL'),esc(L.w_fail)+(regress.length?' · '+regress.length+' '+esc(L.w_regressed)+': '+regress.map(r=>'<code>'+esc(r.id)+'</code>').join(' '):''));
-a+=vr(cur.hol,'warn',bd('HOL'),esc(L.w_hol));
-a+=vr(cur.wait,'warn',bd('WAIT'),esc(L.w_wait));
-if(D.evidence)a+=vr(cur.missing,'warn','<b class="bd">REQ</b>',esc(L.w_missing)+' ('+(cur.need-cur.have)+')');
-a+=vr(cur.unv,'mut',bd('UNV'),esc(L.w_unv));
-a+='<div class="vf"><div><span class="n s ok">'+cur.ver+'</span>'+bd('VER')+'<span>'+esc(L.demo)+'</span></div><div><span class="n">'+cur.pass+'/'+cur.req+'</span>'+bd('PASS')+'<span>'+esc(L.reached)+'</span></div></div></div>';
-h+=panel('A',L.verdict,a);
+const vr=(n,cls,badge,text)=>n?html`<div class="vr"><span class="n s ${cls}">${n}</span>${badge}<span>${text}</span></div>`:'';
+sections.push(panel('A',L.verdict,html`<div class="verdict2"><div class="vh">${bd(D.done?'PASS':'FAIL','',D.done?L.done:L.not_done)}<span class="mut">${R}${cur.n} · ${T(cur)}</span></div>${vr(cur.fail,'err',bd('FAIL'),L.w_fail)}${vr(cur.hol,'warn',bd('HOL'),L.w_hol)}${vr(cur.wait,'warn',bd('WAIT'),L.w_wait)}${D.evidence?vr(cur.missing,'warn',html`${kb('IMG')}…`,L.w_missing):''}${vr(regress.length,'err',html`${R}${prev?prev.n:''}`,L.w_regressed)}${vr(cur.unv,'mut',bd('UNV'),L.w_unv)}<div class="vf"><div><span class="n s ok">${cur.ver}</span>${bd('VER')}<span>${L.demo}</span></div><div><span class="n">${cur.pass}/${cur.req}</span>${bd('PASS')}<span>${L.reached}</span></div></div></div>`));
 // B before/after
-if(prev){let b='<table><thead><tr><th>'+esc(L.metric)+'</th><th>'+R+prev.n+'</th><th>'+R+cur.n+'</th><th>▲▼</th></tr></thead><tbody>';
- [['REQ','req'],['TC','tc'],['PASS','pass'],['FAIL','fail',false],['VER','ver'],['HOL','hol',false],['WAIT','wait',false],['UNV','unv',false]].forEach(([n,k,up])=>{b+='<tr><td><b>'+n+'</b></td><td>'+prev[k]+'</td><td>'+cur[k]+'</td><td>'+dl(prev[k],cur[k],up)+'</td></tr>'});
- if(D.evidence)b+='<tr><td><b>'+esc(L.evidence_col)+'</b></td><td>'+prev.have+'/'+prev.need+'</td><td>'+cur.have+'/'+cur.need+'</td><td>'+dl(prev.have,cur.have)+'</td></tr>';
- b+='</tbody></table>';
- const sm=(s)=>'<b class="bd t-'+TONE[s]+' sm">'+s+'</b>';
+if(prev){
+ const metrics=[['REQ','req'],['TC','tc'],['PASS','pass'],['FAIL','fail',false],['VER','ver'],['HOL','hol',false],['WAIT','wait',false],['UNV','unv',false]];
+ const sm=s=>html`<b class="bd t-${TONE[s]} sm">${s}</b>`;
  const nb=['PASS','FAIL','WAIT'].map(s=>[s,added.filter(r=>r.now.status===s).length]).filter(x=>x[1]);
- b+='<div class="moves"><div><span class="n s ok">'+fixed.length+'</span><span class="lb">'+esc(L.fixed)+'</span><span class="stk">'+sm('FAIL')+'<i>↓</i>'+sm('PASS')+'</span></div>'
-  +'<div><span class="n s err">'+regress.length+'</span><span class="lb">'+esc(L.regressed)+'</span><span class="stk">'+sm('PASS')+'<i>↓</i>'+sm('FAIL')+'</span></div>'
-  +'<div><span class="n">'+added.length+'</span><span class="lb">REQ '+esc(L.new_rows)+'</span><span class="stk">'+nb.map(([s,n])=>'<span>'+sm(s)+' '+n+'</span>').join('')+'</span></div></div>';
- h+=panel('B',L.before_after,b,R+cur.n+' vs '+R+prev.n);}
+ sections.push(panel('B',L.before_after,html`<table><thead><tr><th>${L.metric}</th><th>${R}${prev.n}</th><th>${R}${cur.n}</th><th>▲▼</th></tr></thead><tbody>${metrics.map(([n,k,up])=>html`<tr><td><b>${n}</b></td><td>${prev[k]}</td><td>${cur[k]}</td><td>${dl(prev[k],cur[k],up)}</td></tr>`)}${D.evidence?html`<tr><td><b>${L.evidence_col}</b></td><td>${prev.have}/${prev.need}</td><td>${cur.have}/${cur.need}</td><td>${dl(prev.have,cur.have)}</td></tr>`:''}</tbody></table><div class="moves"><div><span class="n s ok">${fixed.length}</span><span class="lb">${L.fixed}</span><span class="stk">${sm('FAIL')}<i>↓</i>${sm('PASS')}</span></div><div><span class="n s err">${regress.length}</span><span class="lb">${L.regressed}</span><span class="stk">${sm('PASS')}<i>↓</i>${sm('FAIL')}</span></div><div><span class="n">${added.length}</span><span class="lb">REQ ${L.new_rows}</span><span class="stk">${nb.map(([s,n])=>html`<span>${sm(s)} ${n}</span>`)}</span></div></div>`,R+cur.n+' vs '+R+prev.n));
+}
 // C every run
 {const W=820,H=260,l=44,bb=36,tp=24,max=Math.max(1,...runs.map(r=>r.req)),cw=Math.min(60,(W-l-40)/runs.length*0.6);
  const x=i=>runs.length===1?(W+l)/2-cw/2:l+30+i*((W-l-60-cw)/(runs.length-1)),y=v=>tp+(H-tp-bb)*(1-v/max);
- let s='';[0,.25,.5,.75,1].forEach(f=>{const v=Math.round(max*f);s+='<line x1="'+l+'" x2="'+(W-10)+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="var(--line-2)"/><text x="'+(l-8)+'" y="'+(y(v)+4)+'" text-anchor="end">'+v+'</text>'});
- runs.forEach((r,i)=>{let acc=0;[['wait','var(--warn)'],['fail','var(--err)'],['pass','var(--ok)']].forEach(([k,c])=>{const hh=(H-tp-bb)*r[k]/max;s+='<rect x="'+x(i)+'" y="'+y(acc+r[k])+'" width="'+cw+'" height="'+hh+'" fill="'+c+'" opacity="'+(i===runs.length-1?1:.75)+'"/>';acc+=r[k]});
-  s+='<text x="'+(x(i)+cw/2)+'" y="'+(y(r.req)-6)+'" text-anchor="middle" class="end">'+r.req+'</text><text x="'+(x(i)+cw/2)+'" y="'+(H-18)+'" text-anchor="middle">'+R+r.n+' · '+T(r).slice(5)+'</text><text x="'+(x(i)+cw/2)+'" y="'+(H-5)+'" text-anchor="middle" class="tc">'+r.tc+' TC</text>'});
- let c='<svg viewBox="0 0 '+(W+40)+' '+H+'" class="chart">'+s+'</svg><div class="legend2"><span><i style="background:var(--ok)"></i>PASS</span><span><i style="background:var(--err)"></i>FAIL</span><span><i style="background:var(--warn)"></i>WAIT</span></div>';
- c+='<table><thead><tr><th>'+R+'</th><th>'+esc(L.time)+'</th><th>'+esc(L.commit)+'</th><th>REQ</th><th>TC</th><th>PASS</th><th>FAIL</th><th>WAIT</th><th>VER</th><th>HOL</th>'+(D.evidence?'<th>'+esc(L.evidence_col)+'</th>':'')+'</tr></thead><tbody>';
- runs.forEach(r=>{c+='<tr><td>'+R+r.n+'</td><td>'+T(r)+'</td><td><code>'+esc(r.commit)+'</code></td><td>'+r.req+'</td><td>'+r.tc+'</td><td>'+r.pass+'</td><td>'+r.fail+'</td><td>'+r.wait+'</td><td>'+r.ver+'</td><td>'+r.hol+'</td>'+(D.evidence?'<td>'+r.have+'/'+r.need+'</td>':'')+'</tr>'});
- h+=panel('C',L.every_run,c+'</tbody></table>','history.jsonl',true);}
+ const chart=[0,.25,.5,.75,1].map(f=>{const v=Math.round(max*f);return html`<line x1="${l}" x2="${W-10}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line-2)"/><text x="${l-8}" y="${y(v)+4}" text-anchor="end">${v}</text>`});
+ runs.forEach((r,i)=>{let acc=0;const bars=[['wait','var(--warn)'],['fail','var(--err)'],['pass','var(--ok)']].map(([k,c])=>{const mark=html`<rect x="${x(i)}" y="${y(acc+r[k])}" width="${cw}" height="${(H-tp-bb)*r[k]/max}" fill="${c}" opacity="${i===runs.length-1?1:.75}"/>`;acc+=r[k];return mark});chart.push(html`${bars}<text x="${x(i)+cw/2}" y="${y(r.req)-6}" text-anchor="middle" class="end">${r.req}</text><text x="${x(i)+cw/2}" y="${H-18}" text-anchor="middle">${R}${r.n} · ${T(r).slice(5)}</text><text x="${x(i)+cw/2}" y="${H-5}" text-anchor="middle" class="tc">${r.tc} TC</text>`)});
+ sections.push(panel('C',L.every_run,html`<svg viewBox="0 0 ${W+40} ${H}" class="chart">${chart}</svg><div class="legend2"><span><i style="background:var(--ok)"></i>PASS</span><span><i style="background:var(--err)"></i>FAIL</span><span><i style="background:var(--warn)"></i>WAIT</span></div><table><thead><tr><th>${R}</th><th>${L.time}</th><th>${L.commit}</th><th>REQ</th><th>TC</th><th>PASS</th><th>FAIL</th><th>WAIT</th><th>VER</th><th>HOL</th>${D.evidence?html`<th>${L.evidence_col}</th>`:''}</tr></thead><tbody>${runs.map(r=>html`<tr><td>${R}${r.n}</td><td>${T(r)}</td><td><code>${r.commit}</code></td><td>${r.req}</td><td>${r.tc}</td><td>${r.pass}</td><td>${r.fail}</td><td>${r.wait}</td><td>${r.ver}</td><td>${r.hol}</td>${D.evidence?html`<td>${r.have}/${r.need}</td>`:''}</tr>`)}</tbody></table>`,'history.jsonl',true));
+}
 // D by area
 const areas=[...new Set(rows.map(r=>r.area))];
-if(areas.length>1){let d='';areas.forEach(a=>{const rs=rows.filter(r=>r.area===a),n=rs.length,p=rs.filter(r=>r.now.status==='PASS').length,f=rs.filter(r=>r.now.status==='FAIL').length,w=rs.filter(r=>r.now.status==='WAIT').length,ho=rs.filter(r=>r.now.verify==='HOL').length,m=rs.filter(missing).length,q=x=>x/n*100;
- d+='<div class="arow"><b>'+esc(a)+'</b><div class="abar"><i style="width:'+q(p)+'%;background:var(--ok)"></i><i style="width:'+q(f)+'%;background:var(--err)"></i><i style="width:'+q(w)+'%;background:var(--warn)"></i></div><span>'+p+'/'+n+' PASS'+(f?' · <em class="s err">'+f+' FAIL</em>':'')+(ho?' · <em class="s warn">'+ho+' HOL</em>':'')+(m?' · <em class="s warn">'+m+' '+esc(L.missing)+'</em>':'')+'</span></div>'});
- h+=panel('D',L.by_area,d,'PASS / REQ',true);}
-// evidence cells
-const evCell=(r,side)=>{const ev=side==='prev'?r.ev_prev:r.ev_now,st=side==='prev'?(r.prev||{}).status:r.now.status;if(!ev||!ev.length)return'<span class="mut">—</span>';
- const have=ev.filter(e=>e.file).length,first=ev.find(e=>e.src&&/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(e.src)),vid=ev.find(e=>e.src&&/\.(mp4|webm|mov)$/i.test(e.src));
+if(areas.length>1){const bars=areas.map(a=>{const rs=rows.filter(r=>r.area===a),n=rs.length,p=rs.filter(r=>r.now.status==='PASS').length,f=rs.filter(r=>r.now.status==='FAIL').length,w=rs.filter(r=>r.now.status==='WAIT').length,ho=rs.filter(r=>r.now.verify==='HOL').length,m=rs.filter(missing).length,q=x=>x/n*100;
+ return html`<div class="arow"><b>${a}</b><div class="abar"><i style="width:${q(p)}%;background:var(--ok)"></i><i style="width:${q(f)}%;background:var(--err)"></i><i style="width:${q(w)}%;background:var(--warn)"></i></div><span>${p}/${n} PASS${f?html` · <em class="s err">${f} FAIL</em>`:''}${ho?html` · <em class="s warn">${ho} HOL</em>`:''}${m?html` · <em class="s warn">${m} ${L.missing}</em>`:''}</span></div>`});sections.push(panel('D',L.by_area,html`${bars}`,'PASS / REQ',true));}
+// Evidence cells and shared row tables
+const evCell=(r,side)=>{const ev=side==='prev'?r.ev_prev:r.ev_now,st=side==='prev'?(r.prev||{}).status:r.now.status;if(!ev||!ev.length)return html`<span class="mut">—</span>`;
+ const have=ev.filter(e=>e.file).length,first=ev.find(e=>e.src&&/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(e.src)),vid=ev.find(e=>e.src&&/\.(mp4|webm|mov|mkv)$/i.test(e.src));
  const kinds=[...new Set(ev.map(e=>e.kind))],cls=st==='FAIL'?'bad':st==='WAIT'?'warnb':'good';
- const thumb=first?'<span class="th '+cls+'"><img src="'+esc(first.src)+'" alt="" loading="lazy"></span>':vid?'<span class="th vid '+cls+'"><video src="'+esc(vid.src)+'#t=60" muted preload="metadata"></video></span>':'<span class="th log '+cls+'">'+kb(kinds[0])+'</span>';
- const media=first||vid;return'<span class="evc">'+thumb+'<span class="cnt'+(have<ev.length?' s warn':'')+'">'+(media?kinds.map(kb).join(' ')+' ':kinds.slice(1).map(kb).join(' ')+(kinds.length>1?' ':''))+have+'/'+ev.length+(have<ev.length?' · '+esc(L.missing)+' '+(ev.length-have):'')+'</span></span>'};
-const unproven=r=>r.now.status==='PASS'&&!['VER','MAN'].includes(r.now.verify);
-const why=r=>[r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?esc(L.why_regressed)+' '+R+prev.n:r.now.status==='FAIL'?esc(L.why_fail):'',r.now.verify==='HOL'?esc(L.why_hol):unproven(r)?esc(r.now.verify==='UNV'?L.w_unv:r.now.verify):'',r.now.status==='WAIT'?esc(L.why_wait):'',missing(r)?(r.need-r.have)+' '+esc(L.why_missing):''].filter(Boolean).join(' · ');
+ const thumb=first?html`<span class="th ${cls}"><img src="${first.src}" alt="" loading="lazy"></span>`:vid?html`<span class="th vid ${cls}"><video src="${vid.src}#t=60" muted preload="metadata"></video></span>`:html`<span class="th log ${cls}">${kb(kinds[0])}</span>`;
+ const media=first||vid;
+ return html`<span class="evc">${thumb}<span class="cnt${have<ev.length?' s warn':''}">${media?html`${kinds.map(kb)} `:html`${kinds.slice(1).map(kb)}${kinds.length>1?' ':''}`}${have}/${ev.length}${have<ev.length?html` · ${L.missing} ${ev.length-have}`:''}</span></span>`;
+};
+const unproven=r=>r.unproven;
+const why=r=>[r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?L.why_regressed+' '+R+prev.n:r.now.status==='FAIL'?L.why_fail:'',r.now.verify==='HOL'?L.why_hol:unproven(r)?(r.now.verify==='UNV'?L.w_unv:r.now.verify):'',r.now.status==='WAIT'?L.why_wait:'',missing(r)?(r.need-r.have)+' '+L.why_missing:''].filter(Boolean).join(' · ');
 const rank=r=>r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?0:r.now.status==='FAIL'?1:r.now.verify==='HOL'?2:unproven(r)?3:missing(r)?4:5;
 const att=rows.filter(r=>r.now.status!=='PASS'||unproven(r)||missing(r)).sort((a,b)=>rank(a)-rank(b));
 const PV=prev?R+prev.n:'',NV=R+cur.n;
-const rowHtml=(r,withWhy)=>'<tr data-id="'+esc(r.id)+'" data-tags="'+esc([r.now.status,r.now.verify,r.prev&&r.prev.status!==r.now.status?'CHANGED':'',missing(r)?'MISSING':''].join(' '))+'" data-text="'+esc((r.id+' '+r.what).toLowerCase())+'"><td><code>'+esc(r.id)+'</code></td>'+(prev?'<td>'+bd(r.prev?r.prev.status:'—')+'</td>':'')+'<td>'+bd(r.now.status)+'</td><td>'+bd(r.now.verify)+'</td><td>'+r.tc+'</td>'
- +(D.evidence?(prev?'<td>'+evCell(r,'prev')+'</td>':'')+'<td>'+evCell(r,'now')+'</td>':'')+'<td>'+esc(r.what)+(prev&&!r.prev?' <span class="new">'+esc(L.new_rows)+'</span>':'')+'</td>'+(withWhy?'<td>'+why(r)+'</td>':'')+'</tr>';
-const head=withWhy=>'<thead><tr><th>ID</th>'+(prev?'<th>'+PV+'</th>':'')+'<th>'+NV+'</th><th>VER</th><th>TC</th>'+(D.evidence?(prev?'<th>'+esc(L.evidence_col)+' '+PV+' ('+esc(L.before)+')</th>':'')+'<th>'+esc(L.evidence_col)+' '+NV+' ('+esc(L.after)+')</th>':'')+'<th>'+esc(L.requirement)+'</th>'+(withWhy?'<th>'+esc(L.why)+'</th>':'')+'</tr></thead>';
-if(att.length)h+=panel('E',L.attention,'<div class="scroll"><table>'+head(true)+'<tbody>'+att.map(r=>rowHtml(r,true)).join('')+'</tbody></table></div>',att.length+' / '+rows.length,true);
+const rowHtml=(r,withWhy)=>html`<tr data-id="${r.id}" data-tags="${[r.now.status,r.now.verify,r.prev&&r.prev.status!==r.now.status?'CHANGED':'',missing(r)?'MISSING':''].join(' ')}" data-text="${(r.id+' '+r.what).toLowerCase()}"><td><code>${r.id}</code></td>${prev?html`<td>${bd(r.prev?r.prev.status:'—')}</td>`:''}<td>${bd(r.now.status)}</td><td>${bd(r.now.verify)}</td><td>${r.tc}</td>${D.evidence?html`${prev?html`<td>${evCell(r,'prev')}</td>`:''}<td>${evCell(r,'now')}</td>`:''}<td>${r.what}${prev&&!r.prev?html` <span class="new">${L.new_rows}</span>`:''}</td>${withWhy?html`<td>${why(r)}</td>`:''}</tr>`;
+const head=withWhy=>html`<thead><tr><th>ID</th>${prev?html`<th>${PV}</th>`:''}<th>${NV}</th><th>VER</th><th>TC</th>${D.evidence?html`${prev?html`<th>${L.evidence_col} ${PV} (${L.before})</th>`:''}<th>${L.evidence_col} ${NV} (${L.after})</th>`:''}<th>${L.requirement}</th>${withWhy?html`<th>${L.why}</th>`:''}</tr></thead>`;
+if(att.length)sections.push(panel('E',L.attention,html`<div class="scroll"><table>${head(true)}<tbody>${att.map(r=>rowHtml(r,true))}</tbody></table></div>`,att.length+' / '+rows.length,true));
 // F all rows
-const chip=(k,l,n,on)=>'<button data-f="'+k+'" class="'+(on?'on':'')+'">'+esc(l)+' <span>'+n+'</span></button>';
-let f='<div class="tools">'+chip('ALL',L.all,rows.length,1)+chip('FAIL','FAIL',cur.fail)+chip('HOL','HOL',cur.hol)+chip('WAIT','WAIT',cur.wait)+chip('UNV','UNV',cur.unv)+(D.evidence?chip('MISSING',L.missing_filter,rows.filter(missing).length):'')+(prev?chip('CHANGED',L.changed,rows.filter(r=>r.prev&&r.prev.status!==r.now.status).length):'')+'<input type="search" placeholder="'+esc(L.search)+'" aria-label="'+esc(L.search)+'"></div>';
-(areas.length>1?areas:['']).forEach(a=>{const rs=rows.filter(r=>areas.length<2||r.area===a);f+='<details class="grp" open><summary><b>'+esc(a||'REQ')+'</b><span class="mut">'+rs.length+' REQ · '+rs.reduce((s,r)=>s+r.tc,0)+' TC · '+rs.filter(r=>r.now.status==='PASS').length+' PASS</span></summary><table>'+head(false)+'<tbody>'+rs.map(r=>rowHtml(r,false)).join('')+'</tbody></table></details>'});
-h+=panel('F',L.all_rows,f,rows.length+' REQ · '+cur.tc+' TC',true);
-h+='</div><footer>'+esc(L.title)+' · '+esc(D.run_id)+' · '+esc(D.generated_time)+'</footer>';
-document.getElementById('app').innerHTML=h;document.title=L.title+': '+D.run_id;
-// filters
+const chip=(k,l,n,on)=>html`<button data-f="${k}" class="${on?'on':''}">${l} <span>${n}</span></button>`;
+const tools=html`<div class="tools">${chip('ALL',L.all,rows.length,1)}${chip('FAIL','FAIL',cur.fail)}${chip('HOL','HOL',cur.hol)}${chip('WAIT','WAIT',cur.wait)}${chip('UNV','UNV',cur.unv)}${D.evidence?chip('MISSING',L.missing_filter,rows.filter(missing).length):''}${prev?chip('CHANGED',L.changed,rows.filter(r=>r.prev&&r.prev.status!==r.now.status).length):''}<input type="search" placeholder="${L.search}" aria-label="${L.search}"></div>`;
+const groups=(areas.length>1?areas:['']).map(a=>{const rs=rows.filter(r=>areas.length<2||r.area===a);return html`<details class="grp" open><summary><b>${a||'REQ'}</b><span class="mut">${rs.length} REQ · ${rs.reduce((s,r)=>s+r.tc,0)} TC · ${rs.filter(r=>r.now.status==='PASS').length} PASS</span></summary><table>${head(false)}<tbody>${rs.map(r=>rowHtml(r,false))}</tbody></table></details>`});
+sections.push(panel('F',L.all_rows,html`${tools}${groups}`,rows.length+' REQ · '+cur.tc+' TC',true));
+mount(document.getElementById('app'),html`<div class="top">${L.generated} ${D.generated_time}</div><h1>${L.title}: ${D.run_id}</h1><p class="sub">${D.goal?D.goal+' · ':''}${R}${cur.n} ${L.runs_of} ${runs.length} · ${cur.req} REQ · ${cur.tc} TC</p><div class="legend3">${lg}</div><div class="stats" style="grid-template-columns:repeat(${D.evidence?7:6},1fr)">${stats}</div><div class="grid">${sections}</div><footer>${L.title} · ${D.run_id} · ${D.generated_time}</footer>`);
+document.title=L.title+': '+D.run_id;
+// Filters
 const trs=[...document.querySelectorAll('.grp tr[data-tags]')],q=document.querySelector('.tools input');let fl='ALL';
 function apply(){const s=q.value.trim().toLowerCase();trs.forEach(r=>{r.hidden=!((fl==='ALL'||r.dataset.tags.split(' ').includes(fl))&&(!s||r.dataset.text.includes(s)))});document.querySelectorAll('.grp').forEach(g=>{const any=[...g.querySelectorAll('tr[data-tags]')].some(r=>!r.hidden);g.hidden=!any})}
 document.querySelectorAll('.tools button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tools button').forEach(x=>x.classList.toggle('on',x===b));fl=b.dataset.f;apply()});q.oninput=apply;
-// evidence preview
+// Evidence preview
 if(!D.evidence)return;
 const pv=document.getElementById('pv');let pinned=null;const byId=Object.fromEntries(rows.map(r=>[r.id,r]));
-const hl=s=>esc(s).split('\n').map(l=>/\b(FAIL|FAILED|ERROR|Error|failed|Traceback)\b|\bHTTP\/[\d.]+ [45]\d\d/.test(l)?'<mark class="el">'+l+'</mark>':/\b(PASS|PASSED|passed|OK)\b|\bHTTP\/[\d.]+ 2\d\d/.test(l)?'<mark class="ol">'+l+'</mark>':l).join('\n');
-const item=(e,pin)=>'<figure class="evitem">'+(!e.file?'<div class="none">'+esc(L.missing)+'</div>':e.text!=null?'<pre class="lg">'+hl(e.text)+'</pre>':/\.(mp4|webm|mov|mkv)$/i.test(e.src)?'<video src="'+esc(e.src)+'" autoplay muted loop playsinline'+(pin?' controls':'')+'></video>':/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(e.src)?'<img src="'+esc(e.src)+'">':'<div class="none">'+esc(e.src.split('/').pop())+'</div>')
- +'<figcaption>'+esc(e.tc)+' · '+kb(e.kind)+(e.src?' · '+(pin?'<a href="'+esc(e.src)+'" target="_blank">'+esc(e.src.split('/').pop())+'</a>':esc(e.src.split('/').pop())):'')+'</figcaption></figure>';
-const side=(ev,label,st,pin)=>'<div><h4>'+esc(label)+' · '+esc(st||'—')+'</h4>'+(ev&&ev.length?'<div class="evlist">'+ev.map(e=>item(e,pin)).join('')+'</div>':'<div class="none">'+esc(L.none_yet)+'</div>')+'</div>';
-function show(r,pin){pv.innerHTML='<div class="h"><b>'+esc(r.id)+'</b><span>'+esc(pin?L.pinned:L.before+' → '+L.after+' · '+L.pin_hint)+'</span>'+(pin?'<button class="x" aria-label="close">×</button>':'')+'</div><div class="two">'+(prev?side(r.ev_prev,PV+' ('+L.before+')',r.prev&&r.prev.status,pin):'')+side(r.ev_now,NV+' ('+L.after+')',r.now.status,pin)+'</div>';
- pv.style.display='block';pv.classList.toggle('pinned',!!pin);if(pin)pv.querySelector('.x').onclick=hide}
+const hl=s=>html`${String(s).split('\n').map((line,i)=>html`${i?'\n':''}${/\b(FAIL|FAILED|ERROR|Error|failed|Traceback)\b|\bHTTP\/[\d.]+ [45]\d\d/.test(line)?html`<mark class="el">${line}</mark>`:/\b(PASS|PASSED|passed|OK)\b|\bHTTP\/[\d.]+ 2\d\d/.test(line)?html`<mark class="ol">${line}</mark>`:html`${line}`}`)}`;
+const item=(e,pin)=>html`<figure class="evitem">${!e.file?html`<div class="none">${L.missing}</div>`:e.text!=null?html`<pre class="lg">${hl(e.text)}</pre>`:/\.(mp4|webm|mov|mkv)$/i.test(e.src)?html`<video src="${e.src}" autoplay muted loop playsinline${pin?html` controls`:''}></video>`:/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(e.src)?html`<img src="${e.src}">`:html`<div class="none">${e.src.split('/').pop()}</div>`}<figcaption>${e.tc} · ${kb(e.kind)}${e.src?html` · ${pin?html`<a href="${e.src}" target="_blank" rel="noopener">${e.src.split('/').pop()}</a>`:e.src.split('/').pop()}`:''}</figcaption></figure>`;
+const side=(ev,label,st,pin)=>html`<div><h4>${label} · ${st||'—'}</h4>${ev&&ev.length?html`<div class="evlist">${ev.map(e=>item(e,pin))}</div>`:html`<div class="none">${L.none_yet}</div>`}</div>`;
+function show(r,pin){mount(pv,html`<div class="h"><b>${r.id}</b><span>${pin?L.pinned:L.before+' → '+L.after+' · '+L.pin_hint}</span>${pin?html`<button class="x" aria-label="close">×</button>`:''}</div><div class="two">${prev?side(r.ev_prev,PV+' ('+L.before+')',r.prev&&r.prev.status,pin):''}${side(r.ev_now,NV+' ('+L.after+')',r.now.status,pin)}</div>`);pv.style.display='block';pv.classList.toggle('pinned',!!pin);if(pin)pv.querySelector('.x').onclick=hide}
 function place(x,y){const w=pv.offsetWidth,hh=pv.offsetHeight;x+=16;y+=16;if(x+w>innerWidth)x=Math.max(8,innerWidth-w-8);if(y+hh>innerHeight)y=Math.max(8,y-hh-32);pv.style.left=x+'px';pv.style.top=y+'px'}
-function hide(){pinned=null;pv.style.display='none';pv.innerHTML='';pv.classList.remove('pinned')}
-document.querySelectorAll('tr[data-id] .th').forEach(th=>{const r=byId[th.closest('tr').dataset.id];
- th.onmouseenter=e=>{if(!pinned){show(r,false);place(e.clientX,e.clientY)}};th.onmousemove=e=>{if(!pinned)place(e.clientX,e.clientY)};th.onmouseleave=()=>{if(!pinned)hide()};
- th.onclick=e=>{e.stopPropagation();pinned=r;show(r,true);place(e.clientX,e.clientY)}});
+function hide(){pinned=null;pv.style.display='none';mount(pv,html``);pv.classList.remove('pinned')}
+document.querySelectorAll('tr[data-id] .th').forEach(th=>{const r=byId[th.closest('tr').dataset.id];th.onmouseenter=e=>{if(!pinned){show(r,false);place(e.clientX,e.clientY)}};th.onmousemove=e=>{if(!pinned)place(e.clientX,e.clientY)};th.onmouseleave=()=>{if(!pinned)hide()};th.onclick=e=>{e.stopPropagation();pinned=r;show(r,true);place(e.clientX,e.clientY)}});
 document.addEventListener('click',e=>{if(pinned&&!pv.contains(e.target))hide()});document.addEventListener('keydown',e=>{if(e.key==='Escape')hide()});
 })();
 </script></body></html>

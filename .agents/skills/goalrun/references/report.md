@@ -20,12 +20,12 @@ cache into the run directory (or the requested output path). No model writes the
 - **VER is the last `--verify` the row passed** while measuring what it measures now. A row whose
   status or fingerprinted inputs changed since shows no VER until it is verified again.
   The page is not the proof: done still needs a current whole-ledger `--verify` (`inspect` → `proof_stale`).
-
 - **Subsets never say DONE.** `--only` scopes rows, counts and evidence to the named IDs;
   unknown IDs and empty selections are errors. A filtered report, or a latest run measured with `--only` or subset `--verify ID`, says
   NOT DONE even when every selected row passes. Unverified automated passes also block DONE.
   Failed verification verdicts and a nonzero latest command exit also block DONE; a successful
   VERIFIED result includes a passing measurement, even after an earlier FAIL or WAIT.
+  A latest command that measured no rows (such as `--lint-ledger` or `--sign`) also never says DONE.
 
 ## Commands
 
@@ -48,7 +48,7 @@ lists what needs attention, and lists every row with a filter and a search box.
 - **What counts.** Anything a test leaves as proof: a screenshot, a video, a test-runner log, an
   HTTP exchange, a generated file. A test case declares the kinds it must leave in the `Evidence`
   column of `testcases.md` (`IMG`, `VID`, `LOG`, `API`, `FILE`, or any other kind named by its
-  file extension: `PDF`, `CSV`, `HAR`…; `—` for none). `IMG` is png/jpg/gif/webp/svg/avif,
+  file extension: `PDF`, `CSV`, `HAR`…; `—` for none). `IMG` is png/jpg/jpeg/gif/webp/svg/avif,
   `VID` mp4/webm/mov/mkv, `LOG` log/txt/out, `API` http/har/json, `FILE` any file.
 - **Off unless asked.** The report shows evidence only when the user asks for evidence as an
   output (`--evidence`). Declare the column anyway when writing the test cases.
@@ -73,6 +73,8 @@ Plain `report` exits 0 when rendering succeeds, even when the page says NOT DONE
 (`row`, `test case`, `kind`, `state`, `file`) followed by a summary such as `2/3 present, 1 missing`;
 it also exits 1 for missing kinds. Only `report` takes `--format`, `--lang`, `--out` and
 `--evidence`; `--only` applies to `report` and `evidence`, and unsupported options are errors.
+Before any named command has been recorded, both commands exit 1 with a message explaining
+how to run checks first.
 
 History, pages and translation caches are published atomically. A corrupt existing history
 remains an error naming `history.jsonl`; reporting never silently discards a damaged record.

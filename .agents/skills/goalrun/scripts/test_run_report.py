@@ -200,6 +200,15 @@ global.document={getElementById(id){return id==='report-data'?{textContent:JSON.
                 out = self.cli(command, 'shop', '--only', 'UNKNOWN', code=2)
                 self.assertIn('UNKNOWN', out.stderr)
 
+    def test_empty_only_is_rejected_by_both_commands(self):
+        self.run_checks(1)
+        for command in ('report', 'evidence'):
+            for value in ('', ' , '):
+                with self.subTest(command=command, value=value):
+                    out = self.cli(command, 'shop', '--only', value, code=2)
+                    self.assertIn('--only', out.stderr)
+                    self.assertIn('at least one row ID', out.stderr)
+
     def test_empty_runs_still_expire_old_artifacts(self):
         self.ledger(cart='echo x > "$GOALRUN_ARTIFACTS/TC-CART-001.png"', price='true')
         self.run_checks(0)

@@ -493,7 +493,10 @@ def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=Fal
     if not runs:
         sys.stderr.write(f'no runs recorded for {run_id} yet: run its checks (--run {run_id} ...) first\n')
         return 1
-    only = [s.strip() for s in only.split(',') if s.strip()] if only else None
+    if only is not None:
+        only = [s.strip() for s in only.split(',') if s.strip()]
+        if not only:
+            raise ValueError('--only: select at least one row ID')
     model = build(runs, evidence=evidence or action == 'evidence', only=only, run_dir=run_dir, safe=store._safe)
     if action == 'evidence':
         lines, missing = evidence_lines(model)

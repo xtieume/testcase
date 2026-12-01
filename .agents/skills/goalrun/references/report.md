@@ -22,7 +22,7 @@ cache into the run directory (or the requested output path). No model writes the
   The page is not the proof: done still needs a current whole-ledger `--verify` (`inspect` → `proof_stale`).
 
 - **Subsets never say DONE.** `--only` scopes rows, counts and evidence to the named IDs;
-  unknown IDs are errors. A filtered report, or a latest run measured with `--only` or subset `--verify ID`, says
+  unknown IDs and empty selections are errors. A filtered report, or a latest run measured with `--only` or subset `--verify ID`, says
   NOT DONE even when every selected row passes. Unverified automated passes also block DONE.
   Failed verification verdicts and a nonzero latest command exit also block DONE; a successful
   VERIFIED result includes a passing measurement, even after an earlier FAIL or WAIT.

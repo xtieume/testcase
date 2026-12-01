@@ -8,6 +8,7 @@ Ownership never expires; takeover requires the observed generation explicitly.
 from contextlib import contextmanager
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -382,6 +383,20 @@ class ReportFiles:
                     any(not isinstance(p, str) for p in v)
                     for k, v in entry['artifacts'].items())):
             raise ValueError(f'line {line_no}: artifacts must map test case IDs to path lists')
+        if 'at' in entry and entry['at'] is not None and (
+                isinstance(entry['at'], bool) or not isinstance(entry['at'], (int, float)) or
+                not math.isfinite(entry['at'])):
+            raise ValueError(f'line {line_no}: at must be a finite number')
+        for key in ('goal', 'commit', 'mode'):
+            if key in entry and entry[key] is not None and not isinstance(entry[key], str):
+                raise ValueError(f'line {line_no}: {key} must be a string')
+        for key in ('subset', 'inputs_changed'):
+            if key in entry and type(entry[key]) is not bool:
+                raise ValueError(f'line {line_no}: {key} must be a boolean')
+        if 'exit_code' in entry and entry['exit_code'] is not None and type(entry['exit_code']) is not int:
+            raise ValueError(f'line {line_no}: exit_code must be an integer')
+        if 'fingerprint' in entry and entry['fingerprint'] is not None and not _fingerprint_shape(entry['fingerprint']):
+            raise ValueError(f'line {line_no}: fingerprint has an invalid shape')
 
     def history(self):
         path = self.path('history.jsonl')

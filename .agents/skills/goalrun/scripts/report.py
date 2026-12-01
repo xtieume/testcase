@@ -435,12 +435,13 @@ def render_md(model, labels, run_id):
     head += [L['evidence_col']] if model['evidence'] else []
     head += [L['requirement']]
     out += ['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)]
+    md_cell = lambda text: ' '.join(str(text).split()).replace('|', '\\|')
     for r in model['rows']:
-        cells = [r['id'].replace('|', '\\|')] + ([(r['prev'] or {}).get('status', '—')] if model['prev_n'] else [])
+        cells = [md_cell(r['id'])] + ([(r['prev'] or {}).get('status', '—')] if model['prev_n'] else [])
         cells += [r['now']['status'], r['now']['verify'] or '—', str(r['tc'])]
         if model['evidence']:
             cells.append(f"{r['have']}/{r['need']}" + (f" {L['missing']} {r['need'] - r['have']}" if r['have'] < r['need'] else ''))
-        cells.append(r['what'].replace('|', '\\|'))
+        cells.append(md_cell(r['what']))
         out.append('| ' + ' | '.join(cells) + ' |')
     return '\n'.join(out) + '\n'
 
@@ -457,6 +458,8 @@ def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=Fal
     """`report` / `evidence` for one run. Returns the exit code."""
     if not re.fullmatch(r'[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*', lang or ''):
         raise ValueError(f'--lang takes a language tag such as en, vi or pt-BR, not {lang!r}')
+    if out is not None and not out.strip():
+        raise ValueError('--out takes a file path or -')
     view = store.inspect(run_id)
     files = store.reports(view['paths']['run_dir'])
     with files.lock():

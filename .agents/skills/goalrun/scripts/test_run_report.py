@@ -300,12 +300,21 @@ global.innerWidth=1200;global.innerHeight=800;
                     '{"n": 1, "rows": "bad", "ledger": []}\n',
                     '{"n": 1, "rows": {"REQ-CART": {"x": 1}}, "ledger": [["REQ-CART", "a"]]}\n',
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "cases": {"TC-1": "bad"}}\n',
+                    '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "at": "not-a-number"}\n',
+                    '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "goal": ["bad"]}\n',
+                    '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "subset": "yes"}\n',
+                    '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "exit_code": "0"}\n',
                     '{"n": 1, "rows": {}, "ledger": "bad"}\n'):
             with self.subTest(bad=bad.strip()):
                 (self.folder() / 'history.jsonl').write_text(bad)
                 out = self.cli('report', 'shop', code=2)
                 self.assertIn('history.jsonl', out.stderr)
                 self.assertNotIn('Traceback', out.stderr)
+
+    def test_empty_out_argument_is_rejected(self):
+        self.run_checks(1)
+        out = self.cli('report', 'shop', '--out', '', code=2)
+        self.assertIn('--out', out.stderr)
 
     def test_report_blocks_done_when_workspace_changes_after_verification(self):
         (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')

@@ -8,7 +8,7 @@
     {
       "name": "proveit",
       "description": "Agent skills that won't call work done until a check proves it: spec to tests to shipped code, and every test shown to catch the bug it guards.",
-      "version": "1.17.5",
+      "version": "2.0.0",
       "source": "./",
       "author": {
         "name": "xtieume"

@@ -15,6 +15,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
 import time
 
 KEEP_RUNS = 2
@@ -167,6 +169,8 @@ def load_history(run_dir):
         return [json.loads(l) for l in Path(path).read_text(encoding='utf-8').splitlines() if l.strip()]
     except OSError:
         return []
+    except ValueError as e:
+        raise ValueError(f'{path}: {e}') from e
 
 
 def record(view, result, root):
@@ -177,6 +181,8 @@ def record(view, result, root):
     store = artifacts_dir(run_dir)
     current, target = os.path.join(store, 'current'), os.path.join(store, f'R{n}')
     files = {}
+    if os.path.exists(target):
+        raise ValueError(f'artifact target already exists: {target}; reconcile the orphan before recording')
     if os.path.isdir(current) and os.listdir(current):
         shutil.move(current, target)
         for base, _, names in os.walk(target):
@@ -185,12 +191,17 @@ def record(view, result, root):
                 files.setdefault(_tc_of(rel), []).append(rel)
     os.makedirs(current, exist_ok=True)
     kept = sorted((int(d[1:]) for d in os.listdir(store) if re.fullmatch(r'R\d+', d)), reverse=True)
-    for old in kept[KEEP_RUNS:]:
+    for old in kept:
+        if old >= n - KEEP_RUNS + 1:
+            continue
         shutil.rmtree(os.path.join(store, f'R{old}'), ignore_errors=True)
     argv = result.get('argv') or []
+    has_flag = lambda flag: any(a == flag or a.startswith(flag + '=') for a in argv)
     entry = {'n': n, 'at': result.get('at') or time.time(), 'commit': _commit(root),
-             'mode': 'verify' if '--verify' in argv else 'only' if '--only' in argv else 'all',
+             'mode': 'verify' if has_flag('--verify') else 'only' if has_flag('--only') else 'all',
+             'subset': has_flag('--only') or (has_flag('--verify') and not result.get('whole_ledger_verified')),
              'exit_code': result.get('exit_code'),
+             'fingerprint': result.get('fingerprint'), 'inputs_changed': result.get('inputs_changed', False),
              'rows': {k: v.get('status') for k, v in (result.get('rows') or {}).items()},
              'goal': view.get('manifest', {}).get('goal') or view.get('goal') or '',
              'ledger': read_ledger(os.path.join(paths['goalrun_dir'], 'ledger.tsv')),
@@ -215,21 +226,32 @@ def _reqs_of(row_id, what, reqs):
     return found or [row_id]
 
 
-def _evidence(run, tcs, kinds_of):
+def _evidence(run, tcs, kinds_of, run_dir=None):
     """[(tc, kind, file or None)] for one run: one entry per declared kind of each test case."""
     out = []
     files = run.get('artifacts', {}) if run else {}
     for tc in tcs:
         for kind in kinds_of.get(tc, []):
-            match = next((f for f in files.get(tc, []) if kind_matches(kind, f)), None)
-            out.append({'tc': tc, 'kind': kind, 'file': f"artifacts/R{run['n']}/{match}" if match else None})
+            match = None
+            for rel in files.get(tc, []):
+                candidate = f"artifacts/R{run['n']}/{rel}"
+                if kind_matches(kind, rel) and (run_dir is None or os.path.isfile(os.path.join(run_dir, candidate))):
+                    match = candidate
+                    break
+            out.append({'tc': tc, 'kind': kind, 'file': match})
     return out
 
 
-def build(runs, evidence=False, only=None):
+def build(runs, evidence=False, only=None, run_dir=None):
     state, states = {}, []
+    previous_fingerprint = None
     for run in runs:
         state = {k: dict(v) for k, v in state.items()}
+        fingerprint = run.get('fingerprint')
+        if not fingerprint or fingerprint != previous_fingerprint or run.get('inputs_changed'):
+            for cur in state.values():
+                cur['verify'] = ''
+        previous_fingerprint = fingerprint
         for row_id, status in (run.get('rows') or {}).items():
             cur = state.setdefault(row_id, {'status': '—', 'verify': ''})
             if status in MEASURED:
@@ -237,12 +259,15 @@ def build(runs, evidence=False, only=None):
                     cur['verify'] = ''  # proven against other behaviour: verify again
                 cur['status'] = status
             elif status:
-                cur['verify'] = VERDICT.get(status, status)
+                cur['verify'] = '' if run.get('inputs_changed') else VERDICT.get(status, status)
                 if cur['status'] == '—' and status == 'VERIFIED':
                     cur['status'] = 'PASS'
         states.append(state)
     last = runs[-1] if runs else {'ledger': [], 'reqs': [], 'cases': {}}
     wanted = set(only or [])
+    unknown = wanted - {e[0] for e in last.get('ledger') or []}
+    if unknown:
+        raise ValueError('--only: unknown row ID(s): ' + ', '.join(sorted(unknown)))
     rows, summaries = [], []
 
     def row_view(entry, run_index):
@@ -258,28 +283,28 @@ def build(runs, evidence=False, only=None):
             st['verify'] = 'MAN' if manual else 'UNV'
         if st['status'] == 'WAIT' or manual:
             st['verify'] = st['verify'] if st['verify'] in ('VER',) else 'MAN'
-        ev = _evidence(run, tcs, kinds)
+        ev = _evidence(run, tcs, kinds, run_dir)
         return {'status': st['status'], 'verify': st['verify'], 'tcs': tcs, 'ev': ev,
                 'have': sum(1 for e in ev if e['file']), 'need': len(ev)}
 
     for i, run in enumerate(runs):
-        views = [row_view(e, i) for e in run.get('ledger') or []]
+        views = [row_view(e, i) for e in run.get('ledger') or [] if not wanted or e[0] in wanted]
         count = lambda f: sum(1 for v in views if f(v))
         summaries.append({
             'n': run['n'], 'at': run.get('at'), 'time': _time(run.get('at')), 'commit': run.get('commit', ''), 'mode': run.get('mode', ''),
-            'req': len(views), 'tc': len(run.get('cases') or {}),
+            'req': len(views), 'tc': len({tc for v in views for tc in v['tcs']}),
             'pass': count(lambda v: v['status'] == 'PASS'), 'fail': count(lambda v: v['status'] == 'FAIL'),
             'wait': count(lambda v: v['status'] == 'WAIT'), 'ver': count(lambda v: v['verify'] == 'VER'),
             'hol': count(lambda v: v['verify'] == 'HOL'), 'unv': count(lambda v: v['verify'] == 'UNV'),
             'have': sum(v['have'] for v in views), 'need': sum(v['need'] for v in views),
             'missing': count(lambda v: v['have'] < v['need'])})
     prev_index = len(runs) - 2
-    prev_ids = {e[0] for e in runs[prev_index].get('ledger', [])} if prev_index >= 0 else set()
+    prev_entries = {e[0]: e for e in runs[prev_index].get('ledger', [])} if prev_index >= 0 else {}
     for entry in last.get('ledger') or []:
         if wanted and entry[0] not in wanted:
             continue
         now = row_view(entry, len(runs) - 1)
-        prev = row_view(entry, prev_index) if entry[0] in prev_ids else None
+        prev = row_view(prev_entries[entry[0]], prev_index) if entry[0] in prev_entries else None
         row = {'id': entry[0], 'what': entry[1], 'area': entry[0].split('-')[0] if '-' in entry[0] else '',
                'tc': len(now['tcs']), 'have': now['have'], 'need': now['need'],
                'now': {'status': now['status'], 'verify': now['verify']},
@@ -288,8 +313,8 @@ def build(runs, evidence=False, only=None):
             row['ev_now'], row['ev_prev'] = now['ev'], prev['ev'] if prev else []
         rows.append(row)
     cur = summaries[-1] if summaries else {}
-    done = bool(rows) and all(r['now']['status'] == 'PASS' for r in rows) and \
-        not any(r['now']['verify'] == 'HOL' for r in rows) and (not evidence or not cur.get('missing'))
+    done = not wanted and not last.get('subset') and last.get('mode') != 'only' and bool(rows) and all(r['now']['status'] == 'PASS' for r in rows) and \
+        not any(r['now']['verify'] in ('HOL', 'UNV') for r in rows) and (not evidence or not cur.get('missing'))
     return {'runs': summaries, 'rows': rows, 'evidence': evidence, 'done': done,
             'goal': last.get('goal', ''), 'n': cur.get('n'), 'prev_n': summaries[-2]['n'] if len(summaries) > 1 else None}
 
@@ -312,8 +337,12 @@ def translate(model, lang, run_dir):
     path = os.path.join(run_dir, f'translations.{lang}.json')
     try:
         cache = json.loads(Path(path).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    except FileNotFoundError:
         cache = {}
+    except ValueError as e:
+        raise ValueError(f'{path}: invalid translation cache: {e}') from e
+    if not isinstance(cache, dict):
+        raise ValueError(f'{path}: translation cache must be an object')
     sources = [r['what'] for r in model['rows']] + ([model['goal']] if model['goal'] else [])
     if lang in LABELS:
         labels = json.loads(json.dumps(LABELS[lang]))
@@ -325,7 +354,15 @@ def translate(model, lang, run_dir):
             cache[s] = ''
             changed = True
     if changed:
-        Path(path).write_text(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=run_dir, delete=False) as f:
+                temp = f.name
+                f.write(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + '\n')
+            os.replace(temp, path)
+        finally:
+            if temp and os.path.exists(temp):
+                os.unlink(temp)
     tr = lambda s: cache.get(s) or s
     for r in model['rows']:
         r['what'] = tr(r['what'])
@@ -362,7 +399,7 @@ def _time(ts):
 
 def render_html(model, labels, lang, run_id):
     data = dict(model, labels=labels, lang=lang, run_id=run_id, generated_time=_time(time.time()))
-    payload = json.dumps(data, ensure_ascii=False).replace('</', '<\\/')
+    payload = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
     page = TEMPLATE.read_text(encoding='utf-8')
     return page.replace('__LANG__', lang).replace('/*__REPORT_DATA__*/null', payload)
 
@@ -410,7 +447,6 @@ def evidence_lines(model):
 
 def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=False, only=None):
     """`report` / `evidence` for one run. Returns the exit code."""
-    import sys
     if not re.fullmatch(r'[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*', lang or ''):
         raise ValueError(f'--lang takes a language tag such as en, vi or pt-BR, not {lang!r}')
     view = store.inspect(run_id)
@@ -420,7 +456,7 @@ def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=Fal
         sys.stderr.write(f'no runs recorded for {run_id} yet: run its checks (--run {run_id} ...) first\n')
         return 1
     only = [s.strip() for s in only.split(',') if s.strip()] if only else None
-    model = build(runs, evidence=evidence or action == 'evidence', only=only)
+    model = build(runs, evidence=evidence or action == 'evidence', only=only, run_dir=run_dir)
     if action == 'evidence':
         lines, missing = evidence_lines(model)
         print('row\ttest case\tkind\tstate\tfile')

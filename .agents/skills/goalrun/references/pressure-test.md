@@ -605,3 +605,21 @@ take over the run (`resume` refused; reporting needs no token), and did not edit
 One run, no baseline: the scenario measures the new commands, not the model without the skill.
 Two gaps stay open: `--lint-ledger` does not flag a check that cannot exit non-zero (`; true`),
 and nothing says which language the reply's table is in when the report is in another one.
+
+### PR 37 report regression replay (2026-12-01)
+
+Replayed the report pressure through `test_run_report.py`, inline (no helper workers):
+PASS without a witnessed break, a selected passing row hiding an excluded failure, an
+excluded missing capture, a capture deleted after recording, an abandoned `current` folder,
+and a changed input with carried VER. The regression run against the old implementation
+reported 17 assertion failures; after the fixes the original 29 tests passed. A separate
+latest-subset regression also failed before its guard was restored. The expanded suite is
+run again with the full CI checks before push.
+
+Selected rows now scope metrics and evidence consistently while the page stays NOT DONE;
+UNV also blocks DONE. Input fingerprints invalidate carried VER, disk availability gates
+evidence counts in both commands, and a new session discards abandoned captures. The page
+remains generated from history; no takeover, signature, or hand-edited verdict is used.
+This is a deterministic replay of reporting failure modes, not a new skill-off comparison
+or a rerun of the unrelated planning scenarios. The description change only adds report
+and evidence routing; it does not change those workflows.

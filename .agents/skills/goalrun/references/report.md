@@ -4,7 +4,8 @@ Every named command (`--run ID ...`) is recorded as the next numbered run, R1, R
 `.testcases/runs/<id>/history.jsonl`: the statuses it measured, the test cases `testcases.md`
 lists, the evidence kinds they declare, and the files the checks left behind. `report` draws a
 page from that history; `evidence` lists what each test case has and lacks. Both are read-only
-toward the work and need no token. No model writes any of it: the page is a fixed template
+toward the work and the ledger and need no token; report writes only its own page and translation
+cache into the run directory (or the requested output path). No model writes the page: it is a fixed template
 (`assets/report.html`) filled with data.
 
 ## Rules
@@ -17,8 +18,12 @@ toward the work and need no token. No model writes any of it: the page is a fixe
 - **Reporting needs no token.** `report` and `evidence` only read; never `resume` or take over a
   run just to report on it.
 - **VER is the last `--verify` the row passed** while measuring what it measures now. A row whose
-  status changed since shows no VER until it is verified again. The page is not the proof:
-  done still needs a current whole-ledger `--verify` (`inspect` → `proof_stale`).
+  status or fingerprinted inputs changed since shows no VER until it is verified again.
+  The page is not the proof: done still needs a current whole-ledger `--verify` (`inspect` → `proof_stale`).
+
+- **Subsets never say DONE.** `--only` scopes rows, counts and evidence to the named IDs;
+  unknown IDs are errors. A filtered report, or a latest run measured with `--only` or subset `--verify ID`, says
+  NOT DONE even when every selected row passes. Unverified automated passes also block DONE.
 
 ## Commands
 

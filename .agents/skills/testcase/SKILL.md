@@ -114,7 +114,7 @@ tests one implementation, not one requirement.
 
 **Automatable** — `Y`: an automated test could drive it (deterministic setup, machine-checkable assertion). `N`: needs a person (visual judgement, physical device, unscriptable external system). Decided once here, not re-litigated later: step 7 implements every `Y`.
 
-**Evidence** — what the test must leave behind as proof: `IMG`, `VID`, `LOG`, `API`, `FILE`, or any other kind named by its file extension (`PDF`, `CSV`); several with commas; `—` for none. Fill it for every case even when nobody asked for evidence yet. Step 7's test writes the files to `$GOALRUN_ARTIFACTS/<ID>/` unless the user asked for another way; goalrun's `report --evidence` and `evidence` check them (`../goalrun/references/report.md`).
+**Evidence** — what the test must leave behind as proof: `IMG`, `VID`, `LOG`, `API`, `FILE`, or any other kind named by its file extension (`PDF`, `CSV`); several with commas; `—` for none. Fill it for every case even when nobody asked for evidence yet. Step 7's test writes the files to `$GOALRUN_ARTIFACTS/<ID>/` unless the user asked for another way. Outside a named run, when `$GOALRUN_ARTIFACTS` is unset, use `$TESTCASE_DIR/artifacts/<ID>/` and say that evidence is managed by goalrun only inside a named run; goalrun's `report --evidence` and `evidence` check them (`../goalrun/references/report.md`).
 
 **Output language** — match the requirement input (Japanese spec → Japanese cases) unless asked otherwise.
 

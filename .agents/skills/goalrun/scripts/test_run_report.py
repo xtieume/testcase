@@ -54,6 +54,176 @@ class ReportTests(unittest.TestCase):
         path = self.folder() / 'history.jsonl'
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def test_unverified_passes_never_claim_done(self):
+        import report
+        run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'PASS'}}
+        self.assertFalse(report.build([run])['done'])
+
+    def test_subset_scopes_counts_and_evidence_but_never_claims_done(self):
+        import report
+        base = {'ledger': [['A', 'a'], ['B', 'b']], 'fingerprint': {'source': 'x'},
+                'cases': {'TC-B': {'req': 'B', 'evidence': ['IMG']}}}
+        runs = [dict(base, n=1, rows={'A': 'VERIFIED', 'B': 'FAIL'})]
+        model = report.build(runs, evidence=True, only=['A'])
+        self.assertEqual(model['runs'][-1]['fail'], 0)
+        self.assertEqual(model['runs'][-1]['need'], 0)
+        self.assertEqual(model['runs'][-1]['tc'], 0)
+        self.assertFalse(model['done'])
+
+    def test_changed_inputs_invalidate_ver_even_for_unselected_rows(self):
+        import report
+        base = {'ledger': [['A', 'a'], ['B', 'b']]}
+        for fp in ({'source': 'new'}, None):
+            with self.subTest(fp=fp):
+                runs = [dict(base, n=1, rows={'A': 'VERIFIED'}, fingerprint={'source': 'old'}),
+                        dict(base, n=2, rows={'B': 'PASS'}, fingerprint=fp)]
+                self.assertEqual(report.build(runs)['rows'][0]['now']['verify'], 'UNV')
+
+    def test_history_records_input_fingerprint(self):
+        self.run_checks(1)
+        self.assertIsInstance(self.history()[0].get('fingerprint'), dict)
+
+    def test_unknown_only_is_rejected_by_both_commands(self):
+        self.run_checks(1)
+        for command in ('report', 'evidence'):
+            with self.subTest(command=command):
+                out = self.cli(command, 'shop', '--only', 'UNKNOWN', code=2)
+                self.assertIn('UNKNOWN', out.stderr)
+
+    def test_empty_runs_still_expire_old_artifacts(self):
+        self.ledger(cart='echo x > "$GOALRUN_ARTIFACTS/TC-CART-001.png"', price='true')
+        self.run_checks(0)
+        self.ledger(cart='true', price='true')
+        self.run_checks(0)
+        self.run_checks(0)
+        self.assertFalse((self.folder() / 'artifacts/R1').exists())
+
+    def test_deleted_evidence_is_missing_in_both_commands(self):
+        self.ledger(cart='echo x > "$GOALRUN_ARTIFACTS/TC-CART-001.png"', price='true')
+        self.run_checks(0)
+        (self.folder() / 'artifacts/R1/TC-CART-001.png').unlink()
+        out = self.cli('evidence', 'shop', '--only', 'REQ-CART', code=1)
+        self.assertIn('0/3 present', out.stdout)
+        out = self.cli('report', 'shop', '--format', 'md', '--evidence', '--only', 'REQ-CART', code=1)
+        self.assertIn('0/3', out.stdout)
+
+    def test_previous_view_uses_previous_manual_flag_and_req_mapping(self):
+        import report
+        old = {'n': 1, 'ledger': [['A', 'R1 old', False]], 'reqs': ['R1'],
+               'rows': {'A': 'PASS'}, 'cases': {'TC-1': {'req': 'R1', 'evidence': ['IMG']}}}
+        new = dict(old, n=2, ledger=[['A', 'R2 new', True]], reqs=['R1', 'R2'])
+        model = report.build([old, new], evidence=True)
+        self.assertEqual(model['rows'][0]['prev']['verify'], 'UNV')
+        self.assertEqual(len(model['rows'][0]['ev_prev']), 1)
+
+    def test_embedded_json_escapes_all_html_script_tokens(self):
+        import report
+        page = report.render_html({'goal': '<!-- <ScRiPt> </script>'}, {}, 'en', 'shop')
+        payload = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+        self.assertNotIn('<', payload)
+        self.assertEqual(json.loads(payload)['goal'], '<!-- <ScRiPt> </script>')
+
+    def test_record_rejects_an_orphan_target_without_nesting_current(self):
+        import report
+        self.run_checks(1)
+        orphan = self.folder() / 'artifacts/R2'
+        orphan.mkdir()
+        current = self.folder() / 'artifacts/current'
+        (current / 'TC-1.png').write_text('fresh')
+        view = {'paths': {'run_dir': str(self.folder()), 'goalrun_dir': str(self.folder() / 'goalrun'),
+                          'testcases': str(self.folder() / 'testcase/testcases.md')}}
+        with self.assertRaisesRegex(ValueError, 'R2'):
+            report.record(view, {}, str(self.root))
+        self.assertTrue((current / 'TC-1.png').is_file())
+        self.assertFalse((orphan / 'current').exists())
+
+    def test_session_discards_artifacts_from_a_killed_run(self):
+        current = self.folder() / 'artifacts/current'
+        current.mkdir(parents=True)
+        (current / 'TC-CART-001.png').write_text('stale')
+        self.run_checks(1)
+        self.assertEqual(self.history()[0]['artifacts'], {})
+
+    def test_corrupt_translation_cache_is_preserved_and_named(self):
+        self.run_checks(1)
+        path = self.folder() / 'translations.vi.json'
+        path.write_text('{corrupt')
+        out = self.cli('report', 'shop', '--lang', 'vi', code=2)
+        self.assertIn(path.name, out.stderr)
+        self.assertEqual(path.read_text(), '{corrupt')
+
+    def test_translation_cache_write_failure_preserves_previous_bytes(self):
+        import report
+        from unittest.mock import patch
+        path = self.folder() / 'translations.vi.json'
+        path.write_text('{"existing": "kept"}')
+        with patch.object(report.os, 'replace', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                report.translate({'rows': [{'what': 'new'}], 'goal': ''}, 'vi', str(self.folder()))
+        self.assertEqual(path.read_text(), '{"existing": "kept"}')
+
+    def test_bad_history_json_names_the_file(self):
+        import report
+        (self.folder() / 'history.jsonl').write_text('{truncated')
+        with self.assertRaisesRegex(ValueError, 'history.jsonl'):
+            report.load_history(str(self.folder()))
+
+    def test_testcase_lint_requires_explicit_evidence_in_every_table(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('case_summary', SCRIPT.parents[2] / 'testcase/scripts/summarize.py')
+        summary = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(summary)
+        headers, rows = summary.parse_table(CASES)
+        idx = headers.index('Evidence')
+        self.assertEqual(summary.lint(headers, rows), [])
+        self.assertIn('missing column: Evidence', summary.lint(headers[:idx], [r[:idx] for r in rows]))
+        rows[0][idx] = ''
+        self.assertIn('TC-CART-001: empty Evidence (use — for none)', summary.lint(headers, rows))
+        # A later section without the column must not disappear behind the first header.
+        headers, rows = summary.parse_table(CASES + CASES.replace(' | Evidence |', ' |').replace(' | IMG |', ' |'))
+        self.assertTrue(any('empty Evidence' in p for p in summary.lint(headers, rows)))
+
+    def test_latest_subset_run_cannot_claim_done_without_report_filter(self):
+        import report
+        run = {'n': 1, 'mode': 'only', 'ledger': [['A', 'a']], 'rows': {'A': 'VERIFIED'},
+               'fingerprint': {'source': 'same'}}
+        self.assertFalse(report.build([run])['done'])
+
+    def test_unchanged_fingerprint_carries_ver_but_legacy_history_does_not(self):
+        import report
+        base = {'ledger': [['A', 'a']], 'fingerprint': {'source': 'same'}}
+        runs = [dict(base, n=1, rows={'A': 'VERIFIED'}), dict(base, n=2, rows={'A': 'PASS'})]
+        self.assertTrue(report.build(runs)['done'])
+        for run in runs:
+            run.pop('fingerprint')
+        self.assertFalse(report.build(runs)['done'])
+
+    def test_selected_evidence_does_not_fail_for_excluded_missing_files(self):
+        self.run_checks(1)
+        out = self.cli('evidence', 'shop', '--only', 'REQ-PRICE', code=1)
+        self.assertNotIn('TC-CART', out.stdout)
+        # The one declared PDF is present; all cart captures are still missing.
+        path = self.folder() / 'artifacts/R1/TC-PRICE-002'
+        path.mkdir(parents=True)
+        (path / 'invoice.pdf').write_text('pdf')
+        runs = self.history()
+        runs[0]['artifacts']['TC-PRICE-002'] = ['TC-PRICE-002/invoice.pdf']
+        (self.folder() / 'history.jsonl').write_text(json.dumps(runs[0]) + '\n')
+        self.cli('evidence', 'shop', '--only', 'REQ-PRICE')
+        out = self.cli('report', 'shop', '--format', 'md', '--evidence', '--only', 'REQ-PRICE')
+        self.assertIn('1/1', out.stdout)
+        self.assertIn('NOT DONE', out.stdout)
+
+    def test_equals_form_only_is_recorded_as_a_subset(self):
+        self.cli('--run', 'shop', '--token', self.token, '--only=REQ-CART')
+        self.assertEqual(self.history()[-1]['mode'], 'only')
+
+    def test_subset_verification_also_blocks_done(self):
+        import report
+        run = {'n': 1, 'mode': 'verify', 'subset': True, 'ledger': [['A', 'a']],
+               'rows': {'A': 'VERIFIED'}, 'fingerprint': {'source': 'same'}}
+        self.assertFalse(report.build([run])['done'])
+
     # --- history -----------------------------------------------------------------------
     def test_every_named_command_appends_one_numbered_run_with_its_statuses(self):
         self.run_checks(1)

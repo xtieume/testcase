@@ -1,6 +1,6 @@
 ---
 name: goalrun
-description: Use when a user wants work driven to completion or wants to know whether it truly is complete — "build X and don't stop until it's done", "keep going", "don't stop", "is this finished?", "is it done yet?", "audit whether this shipped" — or when you are about to tell the user something is done, finished, or complete.
+description: Use when a user wants work driven to completion or wants to know whether it truly is complete — "build X and don't stop until it's done", "keep going", "don't stop", "is this finished?", "is it done yet?", "audit whether this shipped" — or when the user asks for a run report or evidence (including in another language), or when you are about to tell the user something is done, finished, or complete.
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash, Task, Agent
 ---
 

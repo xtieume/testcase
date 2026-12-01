@@ -808,7 +808,7 @@ class Session:
         result = self.result()
         result.update({'exit_code': code, 'state': 'completed', 'fingerprint': after,
                        'inputs_changed': self.before != after, 'log': log_path,
-                       'verify_scope': self.args.verify,
+                       'verify_scope': self.args.verify, 'only_scope': self.args.only,
                        'whole_ledger_verified': code == 0 and self.args.verify == '' and self.before == after})
         self.publish(result)
         atomic_json(self.store, os.path.join(self.evidence_dir, self.evidence_id + '.json'), result)

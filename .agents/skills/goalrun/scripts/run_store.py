@@ -354,8 +354,11 @@ class ReportFiles:
             raise ValueError(f'line {line_no}: entry must be an object')
         if type(entry.get('n')) is not int or entry['n'] <= 0:
             raise ValueError(f'line {line_no}: n must be a positive integer')
-        if not isinstance(entry.get('rows'), dict):
-            raise ValueError(f'line {line_no}: rows must be an object')
+        rows = entry.get('rows')
+        if not isinstance(rows, dict) or any(
+                not isinstance(k, str) or (v is not None and not isinstance(v, str))
+                for k, v in rows.items()):
+            raise ValueError(f'line {line_no}: rows must map row IDs to status strings')
         ledger = entry.get('ledger')
         if not isinstance(ledger, list) or any(
                 not isinstance(r, list) or len(r) < 2 or not isinstance(r[0], str) or not isinstance(r[1], str)
@@ -364,8 +367,15 @@ class ReportFiles:
         if 'reqs' in entry and (not isinstance(entry['reqs'], list) or
                                 any(not isinstance(r, str) for r in entry['reqs'])):
             raise ValueError(f'line {line_no}: reqs must be a list of strings')
-        if 'cases' in entry and not isinstance(entry['cases'], dict):
-            raise ValueError(f'line {line_no}: cases must be an object')
+        if 'cases' in entry:
+            cases = entry['cases']
+            if not isinstance(cases, dict) or any(
+                    not isinstance(k, str) or not isinstance(v, dict) or
+                    ('req' in v and not isinstance(v['req'], str)) or
+                    ('evidence' in v and (not isinstance(v['evidence'], list) or
+                                          any(not isinstance(kind, str) for kind in v['evidence'])))
+                    for k, v in cases.items()):
+                raise ValueError(f'line {line_no}: cases must map test case IDs to {{req, evidence}} objects')
         if 'artifacts' in entry and (
                 not isinstance(entry['artifacts'], dict) or
                 any(not isinstance(k, str) or not isinstance(v, list) or

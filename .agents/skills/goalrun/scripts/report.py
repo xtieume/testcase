@@ -187,11 +187,13 @@ def record(view, result, root, safe=None):
     run_dir = paths['run_dir']
     argv = result.get('argv') or []
     has_flag = lambda flag: any(a == flag or a.startswith(flag + '=') for a in argv)
+    is_verify = result['verify_scope'] is not None if 'verify_scope' in result else has_flag('--verify')
+    is_only = result['only_scope'] is not None if 'only_scope' in result else has_flag('--only')
     subset_verify = (bool(result['verify_scope']) if 'verify_scope' in result
                      else has_flag('--verify') and not result.get('whole_ledger_verified'))
     entry = {'at': result.get('at') or time.time(), 'commit': _commit(root),
-             'mode': 'verify' if has_flag('--verify') else 'only' if has_flag('--only') else 'all',
-             'subset': has_flag('--only') or subset_verify or not result.get('rows'),
+             'mode': 'verify' if is_verify else 'only' if is_only else 'all',
+             'subset': is_only or subset_verify or not result.get('rows'),
              'exit_code': result.get('exit_code'),
              'fingerprint': result.get('fingerprint'), 'inputs_changed': result.get('inputs_changed', False),
              'rows': {k: v.get('status') for k, v in (result.get('rows') or {}).items()},
@@ -264,8 +266,7 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
                 cur['status'] = status
             elif status:
                 cur['verify'] = '' if run.get('inputs_changed') else VERDICT.get(status, status)
-                if status == 'VERIFIED':
-                    cur['status'] = 'PASS'
+                cur['status'] = 'PASS'
         states.append(state)
     last = runs[-1] if runs else {'ledger': [], 'reqs': [], 'cases': {}}
     selected = only is not None
@@ -435,7 +436,7 @@ def render_md(model, labels, run_id):
     head += [L['requirement']]
     out += ['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)]
     for r in model['rows']:
-        cells = [r['id']] + ([(r['prev'] or {}).get('status', '—')] if model['prev_n'] else [])
+        cells = [r['id'].replace('|', '\\|')] + ([(r['prev'] or {}).get('status', '—')] if model['prev_n'] else [])
         cells += [r['now']['status'], r['now']['verify'] or '—', str(r['tc'])]
         if model['evidence']:
             cells.append(f"{r['have']}/{r['need']}" + (f" {L['missing']} {r['need'] - r['have']}" if r['have'] < r['need'] else ''))

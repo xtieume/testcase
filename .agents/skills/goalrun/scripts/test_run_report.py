@@ -298,6 +298,8 @@ global.innerWidth=1200;global.innerHeight=800;
         self.run_checks(1)
         for bad in ('{"rows": {"REQ-CART": "PASS"}}\n',
                     '{"n": 1, "rows": "bad", "ledger": []}\n',
+                    '{"n": 1, "rows": {"REQ-CART": {"x": 1}}, "ledger": [["REQ-CART", "a"]]}\n',
+                    '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "cases": {"TC-1": "bad"}}\n',
                     '{"n": 1, "rows": {}, "ledger": "bad"}\n'):
             with self.subTest(bad=bad.strip()):
                 (self.folder() / 'history.jsonl').write_text(bad)
@@ -407,6 +409,20 @@ global.document={getElementById(id){return id==='report-data'?{textContent:JSON.
             with self.subTest(action=action, extra=extra):
                 out = self.cli(action, 'shop', *extra, code=2)
                 self.assertIn('not supported', out.stderr)
+
+    def test_non_verified_verify_verdict_updates_passing_status_from_earlier_fail(self):
+        import report
+        base = {'ledger': [['A', 'a']], 'reqs': ['A'], 'cases': {}, 'artifacts': {}, 'commit': '',
+                'fingerprint': {'source': 'same'}}
+        runs = [dict(base, n=1, at=1, rows={'A': 'FAIL'}),
+                dict(base, n=2, at=2, rows={'A': 'HOLLOW'}, mode='verify', exit_code=1)]
+        model = report.build(runs)
+        row = model['rows'][0]
+        self.assertEqual(row['prev']['status'], 'FAIL')
+        self.assertEqual(row['now'], {'status': 'PASS', 'verify': 'HOL'})
+        self.assertEqual(model['runs'][1]['pass'], 1)
+        self.assertEqual(model['runs'][1]['hol'], 1)
+        self.assertFalse(model['done'])
 
     def test_abbreviated_report_flags_are_rejected(self):
         for action, option in (('inspect', '--form=md'), ('evidence', '--evi'), ('report', '--lan=vi')):

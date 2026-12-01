@@ -67,7 +67,7 @@ class PluginTests(unittest.TestCase):
         claude = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())
         names = {'package.json': json.loads((ROOT / 'package.json').read_text())['name'],
                  'gemini-extension.json': json.loads((ROOT / 'gemini-extension.json').read_text())['name']}
-        for path in ROOT.glob('.*-plugin/*.json'):
+        for path in [*ROOT.glob('.*-plugin/*.json'), *ROOT.glob('.agents/plugins/*.json')]:
             data = json.loads(path.read_text())
             for i, plugin in enumerate(data.get('plugins', [data])):
                 names[f'{path.relative_to(ROOT)}[{i}]'] = plugin['name']
@@ -75,7 +75,8 @@ class PluginTests(unittest.TestCase):
         # Hermes reads YAML: a plain scalar holding ': ' breaks the parse, so the
         # description must be a double-quoted (JSON-compatible) string.
         fields = dict(line.split(': ', 1) for line in
-                      (ROOT / '.hermes-plugin/plugin.yaml').read_text().splitlines() if line)
+                      (ROOT / '.hermes-plugin/plugin.yaml').read_text().splitlines()
+                      if line.strip() and not line.lstrip().startswith('#'))
         self.assertEqual(fields['name'], claude['name'])
         self.assertEqual(json.loads(fields['description']), claude['description'])
 

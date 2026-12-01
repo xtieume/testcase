@@ -30,6 +30,7 @@ Read each one when the workflow calls for it, not upfront.
 | `references/run-context.md` | Before you create, resume, hand off or take over a run. A status question needs only `inspect` and the rule above. |
 | `references/ledger-design.md` | Writing or auditing ledger rows (step 4). |
 | `references/pressure-test.md` | `SKILL.md` changed materially and the pressure test must be re-run. |
+| `references/report.md` | The user asks for a report, for evidence (screenshots, videos, logs…), or for either in another language. |
 
 ## Setup
 
@@ -262,6 +263,9 @@ that ends `HOLLOW`, `FLAKY`, `CRASHED`, `RAN NOTHING`, `BLAST`, `STUCK`, `ALREAD
 rows said a minute earlier.
 
 ## Report the ledger, not a narrative
+
+A page or file for someone else: `python3 "$GOALRUN" report "$RUN"` renders the run's history
+with no model involved (`references/report.md`). This section is about what you say in the reply.
 
 Anything short of `DONE` gets the table, at most two sentences, and one structured line —
 `Demo-able now: … · Provable by: … · Needs a person: …`.

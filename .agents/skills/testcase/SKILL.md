@@ -64,7 +64,7 @@ Give every distinct requirement statement an ID — reuse the ticket's/spec's ID
 
 Read `references/coverage-map.md` (plus `i18n-jp.md` if Japanese text) and work through the dimensions **before** writing any case. Output is analysis, not cases: which dimensions carry real risk, which don't apply.
 
-Requirement is a design (Figma link, mockup, screenshot)? Read `references/design-validation.md` as well. It gates first — a frame is a requirement only when named, versioned, approved and mapped — then adds the dimensions a frame hides (empty, overflow, focus, dark mode). Discrepancies go in **this same table, all ten columns**, with `Req` = `D<n>`; step 6's `--requirements` then reports any `D<n>` nothing traces to. Categorise design cases by what they exercise, not as `UI` wholesale, or every one of them trips the success-path-only lint.
+Requirement is a design (Figma link, mockup, screenshot)? Read `references/design-validation.md` as well. It gates first — a frame is a requirement only when named, versioned, approved and mapped — then adds the dimensions a frame hides (empty, overflow, focus, dark mode). Discrepancies go in **this same table, all eleven columns**, with `Req` = `D<n>`; step 6's `--requirements` then reports any `D<n>` nothing traces to. Categorise design cases by what they exercise, not as `UI` wholesale, or every one of them trips the success-path-only lint.
 
 ### 3. Generate pass-1 test cases
 
@@ -78,8 +78,8 @@ Step-1 IDs go to `$GOAL_DIR/reqs.txt` for this run; reuse existing IDs; do not r
 
 The coverage map stays in the reply; persist only on request, to `$TESTCASE_DIR/coverage-map.md`.
 
-| ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | Distinguishes from | Priority | Automatable |
-| -- | --- | -------- | --------- | ------------- | ----- | --------------- | ------------------ | -------- | ----------- |
+| ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | Distinguishes from | Priority | Automatable | Evidence |
+| -- | --- | -------- | --------- | ------------- | ----- | --------------- | ------------------ | -------- | ----------- | -------- |
 
 **ID** — `TC-<area>-<3 digits>`, e.g. `TC-DROPDOWN-001`. IDs are permanent: on re-runs keep IDs for unchanged cases, append new ones, and mark removed cases `[OBSOLETE]` in the ID or Test Case cell (where the script looks) instead of deleting. Never renumber — downstream tools hold these IDs.
 
@@ -113,6 +113,8 @@ than to discriminate (a plain happy path), and a table where most rows say `—`
 tests one implementation, not one requirement.
 
 **Automatable** — `Y`: an automated test could drive it (deterministic setup, machine-checkable assertion). `N`: needs a person (visual judgement, physical device, unscriptable external system). Decided once here, not re-litigated later: step 7 implements every `Y`.
+
+**Evidence** — what the test must leave behind as proof: `IMG`, `VID`, `LOG`, `API`, `FILE`, or any other kind named by its file extension (`PDF`, `CSV`); several with commas; `—` for none. Fill it for every case even when nobody asked for evidence yet. Step 7's test writes the files to `$GOALRUN_ARTIFACTS/<ID>/` unless the user asked for another way; goalrun's `report --evidence` and `evidence` check them (`../goalrun/references/report.md`).
 
 **Output language** — match the requirement input (Japanese spec → Japanese cases) unless asked otherwise.
 

@@ -12,4 +12,4 @@ def register(ctx):
             for path in paths:
                 ctx.register_skill(path.parent.name, path)
             return
-    raise RuntimeError('testcase: skill catalog is missing; reinstall the plugin')
+    raise RuntimeError('proveit: skill catalog is missing; reinstall the plugin')

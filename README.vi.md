@@ -3,19 +3,19 @@
   <a href="README.vi.md"><img alt="Tiếng Việt" src="https://img.shields.io/badge/VI-Tiếng_Việt-cc6699?style=flat-square"></a>
 </p>
 
-<h1 align="center">testcase</h1>
+<h1 align="center">proveit</h1>
 
 <p align="center"><strong>Agent báo xong? Bắt nó chứng minh.</strong></p>
 
 <p align="center">
-  <a href=".claude-plugin/plugin.json"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Ftestcase%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square"></a>
+  <a href=".claude-plugin/plugin.json"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Fproveit%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square"></a>
   <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-ready-d97757?style=flat-square">
   <img alt="Codex" src="https://img.shields.io/badge/Codex-ready-412991?style=flat-square">
   <img alt="ZCode" src="https://img.shields.io/badge/ZCode-ready-informational?style=flat-square">
   <img alt="Cursor" src="https://img.shields.io/badge/Cursor-ready-black?style=flat-square">
   <img alt="Antigravity" src="https://img.shields.io/badge/Antigravity-ready-4285F4?style=flat-square">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/xtieume/testcase?color=green&style=flat-square"></a>
-  <a href="https://github.com/xtieume/testcase/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xtieume/testcase?color=f5a623&style=flat-square"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/xtieume/proveit?color=green&style=flat-square"></a>
+  <a href="https://github.com/xtieume/proveit/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xtieume/proveit?color=f5a623&style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -31,19 +31,23 @@
   <a href="docs/how-it-works.vi.md#4-chứng-minh-chính-những-cái-check"><img alt="Chứng minh các check" src="https://img.shields.io/badge/4-Chứng_minh_các_check-d97757?style=flat-square"></a>
 </p>
 
-testcase là bộ skill cho agent, đưa một requirement đi trọn đường tới code ship được: chốt spec yêu cầu gì, biến nó thành test thật, rồi build tới khi mọi check đều pass. Bước nào cũng để lại bằng chứng chạy lại được.
+proveit là bộ skill cho agent không tin chữ "xong" suông. Nó chốt từng requirement, biến mỗi cái thành test thật, build tới khi mọi check exit 0 — rồi cố tình làm hỏng code để chứng minh từng test thật sự bắt được đúng con bug nó canh.
 
-## Xong phải là xong thật
+## "Xong" chỉ là lời nói. proveit đòi bằng chứng.
 
-Bạn nhờ AI agent build một tính năng. Nó báo xong. Bạn kiểm tra — thiếu một requirement, một test chưa từng được viết, cái edge case nằm ở comment thứ ba của ticket bị bỏ qua. Bạn hỏi lại. Nó tìm ra thêm. Lặp lại.
+Bạn nhờ AI agent build một tính năng. Nó báo xong. Bạn kiểm tra: thiếu một requirement, một test chưa từng được viết, cái edge case ở comment thứ ba của ticket bị bỏ qua. Bạn hỏi lại. Nó tìm ra thêm. Lặp lại.
 
-testcase cắt đứt vòng lặp đó.
+Tệ hơn: những test nó đã viết đều xanh. Nhưng chúng có test gì không?
 
-**Requirement nào cũng được đếm.** Mỗi cái có id, một câu hỏi có/không, và dòng gốc nó được lấy ra. Không requirement nào lặng lẽ biến mất.
+proveit cắt đứt vòng lặp đó.
 
-**Có test rồi mới tin.** Requirement thành test case, test case thành test thật bằng framework của chính repo — không phải checklist nằm trong khung chat.
+**Requirement nào cũng được đếm.** Mỗi cái có id, một câu hỏi có/không và dòng gốc nó được lấy ra. Không gì lặng lẽ biến mất.
 
-**Xong nghĩa là exit 0.** `goalrun` build từng phase và không báo xong khi script chưa pass trên toàn bộ ledger. Không "xong, còn chờ X". Không "tôi đã kiểm tay rồi".
+**Test thật, không phải checklist.** Requirement thành test case, test case thành test bằng framework và runner của chính repo.
+
+**Xong nghĩa là exit 0.** `goalrun` build từng phase và không báo xong khi cả ledger chưa pass. Không "xong, còn chờ X". Không "tôi đã kiểm tay rồi".
+
+**Test phải biết cắn.** `--verify` cài đúng con bug mà mỗi test sinh ra để bắt, rồi chạy lại. Vẫn xanh? `HOLLOW`. Đỏ vì chương trình sập, không test nào chạy, hay đỏ không lặp lại? `CRASHED`, `RAN NOTHING`, `FLAKY`. Chỉ test đỏ đúng lý do mới được tính.
 
 ## Từ ticket tới ship
 
@@ -52,8 +56,8 @@ Chuỗi lõi, mỗi chặng một lần bàn giao. Dùng riêng từng chặng, 
 | Bước | Skill | Bạn nhận được |
 | ---- | ----- | ------------- |
 | 1. Yêu cầu | `docs-review` | Các id `REQ-` nguyên tử, mỗi cái là một câu có/không, kèm trích dẫn dòng gốc |
-| 2. Chứng minh | `testcase` | Các id `TC-` truy về một `REQ-`, implement thành test bằng framework của chính repo |
-| 3. Build | `goalrun` | Phần implement, từng phase, tới khi ledger các check exit 0 |
+| 2. Test | `testcase` | Các id `TC-` truy về một `REQ-`, implement thành test bằng framework của chính repo |
+| 3. Build & chứng minh | `goalrun` | Phần implement, từng phase, tới khi ledger exit 0 và mỗi check được chứng minh là bắt được bug của nó |
 
 Bốn sơ đồ về chuỗi đó, và về cách `goalrun` quyết định một row và chứng minh một check: [Các skill này làm việc thế nào](docs/how-it-works.vi.md).
 
@@ -61,8 +65,8 @@ Bốn sơ đồ về chuỗi đó, và về cách `goalrun` quyết định mộ
 
 1. Cài plugin (ví dụ Claude Code; [host khác xem bên dưới](#cài-đặt)):
    ```bash
-   claude plugin marketplace add xtieume/testcase
-   claude plugin install testcase@testcase-marketplace
+   claude plugin marketplace add xtieume/proveit
+   claude plugin install proveit@proveit-marketplace
    ```
 2. Đưa nó một spec: *"viết test case cho spec.md"*.
 3. Giao phần build: *"/goalrun build tính năng export, chạy tới khi xong"*.
@@ -98,26 +102,26 @@ Owner mới chạy lại `--verify` toàn ledger trước khi báo xong. Chi ti�
 **Claude Code** — cài qua marketplace, lấy toàn bộ skill trong repo:
 
 ```bash
-claude plugin marketplace add xtieume/testcase
-claude plugin install testcase@testcase-marketplace
+claude plugin marketplace add xtieume/proveit
+claude plugin install proveit@proveit-marketplace
 ```
 
 **ZCode** — cùng luồng, đọc `.zcode-plugin/`:
 
 ```bash
-zcode plugin marketplace add xtieume/testcase
-zcode plugin install testcase@testcase-marketplace
+zcode plugin marketplace add xtieume/proveit
+zcode plugin install proveit@proveit-marketplace
 ```
 
 **Codex app / CLI** — thêm marketplace của repo rồi cài plugin:
 
 ```bash
-codex plugin marketplace add xtieume/testcase
-codex plugin add testcase@testcase-marketplace
+codex plugin marketplace add xtieume/proveit
+codex plugin add proveit@proveit-marketplace
 ```
 
-Với bản clone local, dùng `codex plugin marketplace add ./testcase`.
-Trong app, chọn marketplace `testcase` ở Plugins. Mở phiên mới sau khi cài.
+Với bản clone local, dùng `codex plugin marketplace add ./proveit`.
+Trong app, chọn marketplace `proveit` ở Plugins. Mở phiên mới sau khi cài.
 Xem [hướng dẫn Codex](.codex/INSTALL.md) cho CLI cũ, Windows và cập nhật.
 Đây là marketplace của repo, tách biệt với thư mục plugin công khai của OpenAI.
 
@@ -126,15 +130,15 @@ Xem [hướng dẫn Codex](.codex/INSTALL.md) cho CLI cũ, Windows và cập nh�
 | Host | Cài đặt | Đóng gói |
 | ---- | ------- | -------- |
 | Cursor | Thêm URL GitHub vào Settings → Plugins nếu phiên bản hỗ trợ, hoặc dùng native skills bên dưới | `.cursor-plugin/plugin.json` |
-| Devin CLI | `devin plugins install xtieume/testcase` | `.devin-plugin/plugin.json` + `skills/` ở root |
-| Kimi Code | `/plugins install https://github.com/xtieume/testcase` | `.kimi-plugin/plugin.json` |
-| Hermes Agent | `hermes plugins install xtieume/testcase --enable` | `.hermes-plugin/` đăng ký từng skill |
-| Muse | Clone repo, rồi `muse plugins install ./testcase` | `.muse-plugin/` liệt kê từng skill |
-| Gemini CLI | `gemini extensions install https://github.com/xtieume/testcase` | `gemini-extension.json` + `skills/` ở root |
-| Pi | `pi install git:github.com/xtieume/testcase` | `package.json` → `pi.skills` |
-| Factory Droid | `droid plugin marketplace add https://github.com/xtieume/testcase`, rồi `droid plugin install testcase@testcase-marketplace` | Marketplace tương thích Claude |
-| GitHub Copilot CLI | `copilot plugin marketplace add xtieume/testcase`, rồi `copilot plugin install testcase@testcase-marketplace` | Marketplace tương thích Claude |
-| Qwen Code | `qwen extensions install xtieume/testcase` | Marketplace tương thích Claude |
+| Devin CLI | `devin plugins install xtieume/proveit` | `.devin-plugin/plugin.json` + `skills/` ở root |
+| Kimi Code | `/plugins install https://github.com/xtieume/proveit` | `.kimi-plugin/plugin.json` |
+| Hermes Agent | `hermes plugins install xtieume/proveit --enable` | `.hermes-plugin/` đăng ký từng skill |
+| Muse | Clone repo, rồi `muse plugins install ./proveit` | `.muse-plugin/` liệt kê từng skill |
+| Gemini CLI | `gemini extensions install https://github.com/xtieume/proveit` | `gemini-extension.json` + `skills/` ở root |
+| Pi | `pi install git:github.com/xtieume/proveit` | `package.json` → `pi.skills` |
+| Factory Droid | `droid plugin marketplace add https://github.com/xtieume/proveit`, rồi `droid plugin install proveit@proveit-marketplace` | Marketplace tương thích Claude |
+| GitHub Copilot CLI | `copilot plugin marketplace add xtieume/proveit`, rồi `copilot plugin install proveit@proveit-marketplace` | Marketplace tương thích Claude |
+| Qwen Code | `qwen extensions install xtieume/proveit` | Marketplace tương thích Claude |
 
 Trước khi các file này được publish, cài từ bản clone local nếu host hỗ trợ.
 Mở phiên mới sau khi cài. Workflow yêu cầu subagent độc lập cần host có công cụ
@@ -145,9 +149,9 @@ tham khảo [các adapter của Superpowers](https://github.com/obra/superpowers
 rồi liên kết từng skill vào project cần dùng:
 
 ```bash
-git clone https://github.com/xtieume/testcase.git /absolute/path/to/testcase
+git clone https://github.com/xtieume/proveit.git /absolute/path/to/proveit
 mkdir -p .agents/skills
-for skill in /absolute/path/to/testcase/.agents/skills/*; do
+for skill in /absolute/path/to/proveit/.agents/skills/*; do
   ln -s "$skill" .agents/skills/
 done
 ```

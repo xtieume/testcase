@@ -15,7 +15,7 @@ class PluginTests(unittest.TestCase):
     def test_hermes_registers_catalog_as_paths(self):
         path = ROOT / '.hermes-plugin' / '__init__.py'
         self.assertTrue(path.is_file(), 'Hermes adapter is missing')
-        spec = importlib.util.spec_from_file_location('testcase_hermes', path)
+        spec = importlib.util.spec_from_file_location('proveit_hermes', path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         registered = {}
@@ -44,7 +44,7 @@ class PluginTests(unittest.TestCase):
             plugin.mkdir()
             path = plugin / '__init__.py'
             shutil.copy2(original, path)
-            spec = importlib.util.spec_from_file_location('testcase_flattened', path)
+            spec = importlib.util.spec_from_file_location('proveit_flattened', path)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
 
@@ -62,6 +62,40 @@ class PluginTests(unittest.TestCase):
             ctx = Context()
             module.register(ctx)
             self.assertEqual(ctx.skills, {'fixture': 'fixture skill'})
+
+    def test_every_manifest_names_the_same_plugin(self):
+        claude = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())
+        drift = {}
+
+        def check(where, entry):
+            display = entry.get('displayName') or entry.get('interface', {}).get('displayName')
+            for field, value in (('name', entry.get('name')), ('displayName', display),
+                                 ('description', entry.get('description'))):
+                if value is not None and value != claude[field if field != 'displayName' else 'name']:
+                    drift[f'{where}.{field}'] = value
+
+        for file in ('package.json', 'gemini-extension.json'):
+            check(file, json.loads((ROOT / file).read_text()))
+        for path in [*ROOT.glob('.*-plugin/*.json'), *ROOT.glob('.agents/plugins/*.json')]:
+            data = json.loads(path.read_text())
+            where = str(path.relative_to(ROOT))
+            if 'plugins' in data:
+                self.assertTrue(data['plugins'], f'{where} lists no plugins')
+                self.assertEqual(data['name'], claude['name'] + '-marketplace', where)
+                for i, plugin in enumerate(data['plugins']):
+                    check(f'{where}[{i}]', plugin)
+            else:
+                check(where, data)
+        self.assertEqual(drift, {})
+        # Hermes reads YAML: a plain scalar holding ': ' breaks the parse, so the
+        # description must be a double-quoted (JSON-compatible) string.
+        lines = [line for line in (ROOT / '.hermes-plugin/plugin.yaml').read_text().splitlines()
+                 if line.strip() and not line.lstrip().startswith('#')]
+        bad = [line for line in lines if ': ' not in line]
+        self.assertEqual(bad, [], '.hermes-plugin/plugin.yaml: expected one "key: value" per line')
+        fields = dict(line.split(': ', 1) for line in lines)
+        self.assertEqual(fields['name'], claude['name'])
+        self.assertEqual(json.loads(fields['description']), claude['description'])
 
     def test_release_syncs_versions_and_new_muse_skills(self):
         script = ROOT / 'scripts' / 'sync_plugins.py'

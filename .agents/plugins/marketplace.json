@@ -1,11 +1,11 @@
 {
-  "name": "testcase-marketplace",
+  "name": "proveit-marketplace",
   "interface": {
-    "displayName": "testcase"
+    "displayName": "proveit"
   },
   "plugins": [
     {
-      "name": "testcase",
+      "name": "proveit",
       "source": {
         "source": "local",
         "path": "./"

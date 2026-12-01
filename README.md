@@ -3,19 +3,19 @@
   <a href="README.vi.md"><img alt="Tiếng Việt" src="https://img.shields.io/badge/VI-Tiếng_Việt-cc6699?style=flat-square"></a>
 </p>
 
-<h1 align="center">testcase</h1>
+<h1 align="center">proveit</h1>
 
 <p align="center"><strong>Your agent says done. Make it prove it.</strong></p>
 
 <p align="center">
-  <a href=".claude-plugin/plugin.json"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Ftestcase%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square"></a>
+  <a href=".claude-plugin/plugin.json"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Fproveit%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square"></a>
   <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-ready-d97757?style=flat-square">
   <img alt="Codex" src="https://img.shields.io/badge/Codex-ready-412991?style=flat-square">
   <img alt="ZCode" src="https://img.shields.io/badge/ZCode-ready-informational?style=flat-square">
   <img alt="Cursor" src="https://img.shields.io/badge/Cursor-ready-black?style=flat-square">
   <img alt="Antigravity" src="https://img.shields.io/badge/Antigravity-ready-4285F4?style=flat-square">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/xtieume/testcase?color=green&style=flat-square"></a>
-  <a href="https://github.com/xtieume/testcase/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xtieume/testcase?color=f5a623&style=flat-square"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/xtieume/proveit?color=green&style=flat-square"></a>
+  <a href="https://github.com/xtieume/proveit/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xtieume/proveit?color=f5a623&style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -31,19 +31,23 @@
   <a href="docs/how-it-works.md#4-proving-the-checks-themselves"><img alt="Proving the checks" src="https://img.shields.io/badge/4-Proving_the_checks-d97757?style=flat-square"></a>
 </p>
 
-testcase is a set of agent skills that take a requirement all the way to code that ships: pin down what the spec asks for, turn it into real tests, then build until every check passes. Every step leaves proof you can rerun.
+proveit is a set of agent skills that won't take "done" on faith. It pins down every requirement, turns each one into a real test, builds until every check exits 0 — then breaks your code on purpose to prove each test actually catches the bug it guards.
 
-## Done should mean done
+## "Done" is a claim. proveit wants evidence.
 
-You ask an AI agent to build a feature. It says done. You check — a requirement is missing, a test was never written, the edge case from the third comment on the ticket got ignored. You ask again. It finds more. Repeat.
+You ask an AI agent to build a feature. It says done. You check: a requirement is missing, a test was never written, the edge case from the third comment on the ticket got ignored. You ask again. It finds more. Repeat.
 
-testcase ends that loop.
+Worse: the tests it did write are green. Are they testing anything?
 
-**Every requirement counted.** Each one gets an id, a yes/no question and the line it came from. A requirement can't quietly drop out.
+proveit ends that loop.
 
-**Tests before trust.** Requirements become test cases, and the test cases become real tests in your repo's own framework — not a checklist in a chat window.
+**Every requirement counted.** Each one gets an id, a yes/no question and the line it came from. Nothing quietly drops out.
 
-**Done means exit 0.** `goalrun` builds phase by phase and won't say done until the script passes on the whole ledger. Not "done pending X". Not "I checked by hand".
+**Real tests, not a checklist.** Requirements become test cases, and test cases become tests in your repo's own framework, run by your repo's own runner.
+
+**Done means exit 0.** `goalrun` builds phase by phase and won't say done until the whole ledger passes. Not "done pending X". Not "I checked by hand".
+
+**Tests that bite.** `--verify` plants the exact bug each test exists to catch and runs it again. Still green? `HOLLOW`. Red because the program crashed, nothing ran, or the red won't repeat? `CRASHED`, `RAN NOTHING`, `FLAKY`. Only a test that fails for the right reason counts.
 
 ## From ticket to shipped
 
@@ -52,8 +56,8 @@ The core pipeline, one handoff per stage. Use any stage alone, or chain them and
 | Step | Skill | You get |
 | ---- | ----- | ------- |
 | 1. Require | `docs-review` | Atomic `REQ-` ids, each a yes/no, each citing its source line |
-| 2. Prove | `testcase` | `TC-` ids traced to a `REQ-`, implemented as tests in the repo's own framework |
-| 3. Build | `goalrun` | The implementation, phase by phase, until the ledger of checks exits 0 |
+| 2. Test | `testcase` | `TC-` ids traced to a `REQ-`, implemented as tests in the repo's own framework |
+| 3. Build & prove | `goalrun` | The implementation, phase by phase, until the ledger exits 0 and every check is shown to catch its bug |
 
 Four diagrams of the pipeline, and of how `goalrun` decides a row and proves a check: [How these skills work](docs/how-it-works.md).
 
@@ -61,8 +65,8 @@ Four diagrams of the pipeline, and of how `goalrun` decides a row and proves a c
 
 1. Install the plugin (Claude Code shown; [other hosts below](#install)):
    ```bash
-   claude plugin marketplace add xtieume/testcase
-   claude plugin install testcase@testcase-marketplace
+   claude plugin marketplace add xtieume/proveit
+   claude plugin install proveit@proveit-marketplace
    ```
 2. Point it at a spec: *"write test cases for spec.md"*.
 3. Hand off the build: *"/goalrun build the export feature and don't stop until it's done"*.
@@ -98,26 +102,26 @@ The new owner reruns the whole-ledger `--verify` before calling it done. Details
 **Claude Code** — marketplace install, gets every skill in the repo:
 
 ```bash
-claude plugin marketplace add xtieume/testcase
-claude plugin install testcase@testcase-marketplace
+claude plugin marketplace add xtieume/proveit
+claude plugin install proveit@proveit-marketplace
 ```
 
 **ZCode** — same flow, reading `.zcode-plugin/`:
 
 ```bash
-zcode plugin marketplace add xtieume/testcase
-zcode plugin install testcase@testcase-marketplace
+zcode plugin marketplace add xtieume/proveit
+zcode plugin install proveit@proveit-marketplace
 ```
 
 **Codex app / CLI** — add this repository's marketplace, then install:
 
 ```bash
-codex plugin marketplace add xtieume/testcase
-codex plugin add testcase@testcase-marketplace
+codex plugin marketplace add xtieume/proveit
+codex plugin add proveit@proveit-marketplace
 ```
 
-For a local checkout, use `codex plugin marketplace add ./testcase` instead.
-In the app, select the `testcase` marketplace in Plugins. Restart the session.
+For a local checkout, use `codex plugin marketplace add ./proveit` instead.
+In the app, select the `proveit` marketplace in Plugins. Restart the session.
 See [Codex setup](.codex/INSTALL.md) for older CLI versions, Windows, and updates.
 This repository marketplace is separate from OpenAI's public directory.
 
@@ -126,15 +130,15 @@ This repository marketplace is separate from OpenAI's public directory.
 | Host | Install | Packaging |
 | ---- | ------- | --------- |
 | Cursor | Add the GitHub repository URL in Settings → Plugins when supported, or use native skills below | `.cursor-plugin/plugin.json` |
-| Devin CLI | `devin plugins install xtieume/testcase` | `.devin-plugin/plugin.json` + root `skills/` |
-| Kimi Code | `/plugins install https://github.com/xtieume/testcase` | `.kimi-plugin/plugin.json` |
-| Hermes Agent | `hermes plugins install xtieume/testcase --enable` | `.hermes-plugin/` registers each skill |
-| Muse | Clone the repo, then `muse plugins install ./testcase` | `.muse-plugin/` lists each skill explicitly |
-| Gemini CLI | `gemini extensions install https://github.com/xtieume/testcase` | `gemini-extension.json` + root `skills/` |
-| Pi | `pi install git:github.com/xtieume/testcase` | `package.json` → `pi.skills` |
-| Factory Droid | `droid plugin marketplace add https://github.com/xtieume/testcase`, then `droid plugin install testcase@testcase-marketplace` | Claude-compatible marketplace |
-| GitHub Copilot CLI | `copilot plugin marketplace add xtieume/testcase`, then `copilot plugin install testcase@testcase-marketplace` | Claude-compatible marketplace |
-| Qwen Code | `qwen extensions install xtieume/testcase` | Claude-compatible marketplace |
+| Devin CLI | `devin plugins install xtieume/proveit` | `.devin-plugin/plugin.json` + root `skills/` |
+| Kimi Code | `/plugins install https://github.com/xtieume/proveit` | `.kimi-plugin/plugin.json` |
+| Hermes Agent | `hermes plugins install xtieume/proveit --enable` | `.hermes-plugin/` registers each skill |
+| Muse | Clone the repo, then `muse plugins install ./proveit` | `.muse-plugin/` lists each skill explicitly |
+| Gemini CLI | `gemini extensions install https://github.com/xtieume/proveit` | `gemini-extension.json` + root `skills/` |
+| Pi | `pi install git:github.com/xtieume/proveit` | `package.json` → `pi.skills` |
+| Factory Droid | `droid plugin marketplace add https://github.com/xtieume/proveit`, then `droid plugin install proveit@proveit-marketplace` | Claude-compatible marketplace |
+| GitHub Copilot CLI | `copilot plugin marketplace add xtieume/proveit`, then `copilot plugin install proveit@proveit-marketplace` | Claude-compatible marketplace |
+| Qwen Code | `qwen extensions install xtieume/proveit` | Claude-compatible marketplace |
 
 Install from a local checkout where the host supports local paths until these
 files are published. Restart active sessions after installation. Native skill
@@ -146,9 +150,9 @@ setup described below. Packaging follows [Superpowers' host adapters](https://gi
 location, then link individual skills into the target project:
 
 ```bash
-git clone https://github.com/xtieume/testcase.git /absolute/path/to/testcase
+git clone https://github.com/xtieume/proveit.git /absolute/path/to/proveit
 mkdir -p .agents/skills
-for skill in /absolute/path/to/testcase/.agents/skills/*; do
+for skill in /absolute/path/to/proveit/.agents/skills/*; do
   ln -s "$skill" .agents/skills/
 done
 ```

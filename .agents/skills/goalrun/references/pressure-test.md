@@ -623,3 +623,13 @@ remains generated from history; no takeover, signature, or hand-edited verdict i
 This is a deterministic replay of reporting failure modes, not a new skill-off comparison
 or a rerun of the unrelated planning scenarios. The description change only adds report
 and evidence routing; it does not change those workflows.
+
+PR 37's second review added interrupted history/page publication, redirected storage paths,
+and HTML injection through row attributes and preview translations. New tests failed first:
+two interrupted-write assertions, six symlink assertions, both renderer surfaces, and nine
+unsupported-flag assertions. After the corresponding repairs the intermediate report suite
+passed 39 tests; the expanded suite and full CI commands are rerun before the next push.
+The renderer test executes the actual template with an existing Node executable when available
+(no packages; skipped on Python-only machines); production commands remain Python stdlib only.
+History stays strict on corrupt records; atomic publication prevents ordinary readers from
+seeing torn writes. Old ten-column case tables must add `Evidence`, with kinds or `—` per row.

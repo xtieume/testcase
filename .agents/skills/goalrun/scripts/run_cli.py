@@ -815,8 +815,8 @@ class Session:
         self.publish(result)
         atomic_json(self.store, os.path.join(self.evidence_dir, self.evidence_id + '.json'), result)
         try:
-            report.record(view, result, self.store.root)
-        except (OSError, ValueError) as e:  # the verdict is already saved; history is a view of it
+            report.record(view, result, self.store.root, self.store._safe)
+        except (OSError, ValueError, RunError) as e:  # the verdict is already saved; history is a view of it
             sys.stderr.write(f'run history not recorded: {e}\n')
 
 
@@ -947,6 +947,17 @@ def lifecycle(engine, argv):
     parser.add_argument('--evidence', action='store_true', help='report: include evidence, fail when any is missing')
     parser.add_argument('--only', metavar='A,B', help='report/evidence: these rows only')
     a = parser.parse_args(argv)
+    report_flags = {'--format', '--lang', '--out', '--evidence', '--only'}
+    if a.action == 'report':
+        supported = report_flags
+    elif a.action == 'evidence':
+        supported = {'--only'}
+    else:
+        supported = set()
+    supplied = {arg.split('=', 1)[0] for arg in argv if arg.startswith('--')}
+    unsupported = (supplied & report_flags) - supported
+    if unsupported:
+        parser.error(f"{', '.join(sorted(unsupported))} not supported for {a.action}")
     store = Store()
     if a.action in ('report', 'evidence'):
         if not a.run_id:

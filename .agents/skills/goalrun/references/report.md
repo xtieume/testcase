@@ -60,6 +60,19 @@ lists what needs attention, and lists every row with a filter and a search box.
   The counts of every run stay in `history.jsonl`.
 - **Missing is not passing.** A declared kind with no matching file is `missing`; `--evidence`
   and `evidence` exit 1 and the page says NOT DONE.
+- **Kinds count requirements, not unique files.** One file may satisfy overlapping kinds
+  (`IMG, FILE` with a PNG, or `API, HAR` with a HAR). Each declared kind is checked independently.
+- **Older tables.** Add the `Evidence` column to an existing ten-column table; fill every
+  live row with the required kinds, or `—` when the case needs no capture.
+
+Plain `report` exits 0 when rendering succeeds, even when the page says NOT DONE. With
+`--evidence` it exits 1 if a selected requirement lacks a declared kind. `evidence` emits TSV
+(`row`, `test case`, `kind`, `state`, `file`) followed by a summary such as `2/3 present, 1 missing`;
+it also exits 1 for missing kinds. Only `report` takes `--format`, `--lang`, `--out` and
+`--evidence`; `--only` applies to `report` and `evidence`, and unsupported options are errors.
+
+History, pages and translation caches are published atomically. A corrupt existing history
+remains an error naming `history.jsonl`; reporting never silently discards a damaged record.
 
 ## Language
 

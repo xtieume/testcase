@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,7 +24,7 @@ class ReportTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(os.path.realpath(self.tmp.name))
         (self.root / 'feature.txt').write_text('old\n')
         self.cli('init', 'shop', '--goal', 'Shop v2')
         self.token = json.loads(self.cli('resume', 'shop', '--owner', 'agent').stdout)['token']
@@ -225,6 +226,126 @@ class ReportTests(unittest.TestCase):
         self.assertFalse(report.build([run])['done'])
 
     # --- history -----------------------------------------------------------------------
+    def test_nonreport_actions_reject_report_flags_even_at_default_values(self):
+        for option in ('--format=html', '--lang=en', '--out=-', '--evidence', '--only=A'):
+            with self.subTest(option=option):
+                out = self.cli('inspect', 'shop', option, code=2)
+                self.assertIn('not supported', out.stderr)
+
+    def test_evidence_rejects_report_only_formatting_flags(self):
+        self.run_checks(1)
+        for option in ('--format=html', '--lang=en', '--out=-', '--evidence'):
+            with self.subTest(option=option):
+                out = self.cli('evidence', 'shop', option, code=2)
+                self.assertIn('not supported', out.stderr)
+
+    def test_interrupted_history_publish_preserves_history_and_current_artifacts(self):
+        import report
+        from run_store import Store
+        from unittest.mock import patch
+        self.run_checks(1)
+        history = self.folder() / 'history.jsonl'
+        before = history.read_bytes()
+        current = self.folder() / 'artifacts/current'
+        (current / 'TC-1.png').write_text('fresh')
+        store = Store(self.root)
+        with patch.object(report.os, 'replace', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                report.record(store.inspect('shop'), {}, str(self.root))
+        self.assertEqual(history.read_bytes(), before)
+        self.assertTrue((current / 'TC-1.png').is_file())
+        self.assertFalse((self.folder() / 'artifacts/R2').exists())
+
+    def test_history_read_error_cannot_be_treated_as_an_empty_history(self):
+        import report
+        from unittest.mock import patch
+        with patch.object(report.Path, 'read_text', side_effect=PermissionError('history denied')):
+            with self.assertRaisesRegex(OSError, 'history denied'):
+                report.load_history(str(self.folder()))
+
+    def test_interrupted_page_publish_preserves_previous_page(self):
+        import report
+        from run_store import Store
+        from unittest.mock import patch
+        self.run_checks(1)
+        page = self.folder() / 'report.html'
+        page.write_text('previous complete page')
+        with patch.object(report.os, 'replace', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                report.command(Store(self.root), 'shop', 'report')
+        self.assertEqual(page.read_text(), 'previous complete page')
+
+    def test_report_outputs_and_translation_cache_refuse_symlinks(self):
+        self.run_checks(1)
+        for name, args in [('report.html', ()), ('translations.vi.json', ('--lang', 'vi')),
+                           ('chosen.html', ('--out', str(self.folder() / 'chosen.html')))]:
+            with self.subTest(name=name):
+                outside = self.root / ('outside-' + name)
+                original = '{}' if name.endswith('.json') else 'do not overwrite'
+                outside.write_text(original)
+                link = self.folder() / name
+                link.symlink_to(outside)
+                self.addCleanup(lambda p=link: p.unlink(missing_ok=True))
+                out = self.cli('report', 'shop', *args, code=2)
+                self.assertIn('symlink', out.stderr)
+                self.assertEqual(outside.read_text(), original)
+                link.unlink()
+
+    def test_history_symlink_is_refused_for_reads_and_writes(self):
+        import report
+        from run_store import RunError, Store
+        self.run_checks(1)
+        history = self.folder() / 'history.jsonl'
+        outside = self.root / 'outside-history.jsonl'
+        before = history.read_bytes()
+        history.rename(outside)
+        history.symlink_to(outside)
+        for action in ('report', 'evidence'):
+            with self.subTest(action=action):
+                self.cli(action, 'shop', code=2)
+        with self.assertRaises(RunError):
+            report.record(Store(self.root).inspect('shop'), {}, str(self.root))
+        self.assertEqual(outside.read_bytes(), before)
+
+    @unittest.skipUnless(shutil.which('node'), 'optional JavaScript renderer check needs Node')
+    def test_renderer_escapes_status_attributes_and_preview_translation(self):
+        import report
+        from html.parser import HTMLParser
+        payload = '\"><img src=x onerror=alert(1)>'
+        model = report.build([{'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': payload}}], evidence=True)
+        labels = dict(report.LABELS['en'], after=payload)
+        page = report.render_html(model, labels, 'en', 'shop')
+        data = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+        script = page.split('<script>')[1].split('</script>')[0]
+        # Exercise the real template, with a minimal DOM and an evidence hover.
+        harness = '''
+const data=JSON.parse(process.argv[1]);
+const elements={app:{},pv:{style:{},classList:{toggle(){}}}};
+let thumb;
+global.document={
+ getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:elements[id]},
+ querySelector(){return {}},
+ querySelectorAll(selector){if(selector==='tr[data-id] .th'){
+   thumb={closest(){return {dataset:{id:'A'}}}};return [thumb]}
+   return []}, addEventListener(){}
+};
+global.innerWidth=1200;global.innerHeight=800;
+'''
+        harness += script + "\nthumb.onmouseenter({clientX:0,clientY:0});\nconsole.log(JSON.stringify([elements.app.innerHTML,elements.pv.innerHTML]));"
+        out = subprocess.run(['node', '-e', harness, data], capture_output=True, text=True, check=True)
+        class Tags(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.tags = []
+            def handle_starttag(self, tag, attrs):
+                self.tags.append(tag)
+        for surface, rendered in zip(('table', 'preview'), json.loads(out.stdout)):
+            with self.subTest(surface=surface):
+                parser = Tags()
+                parser.feed(rendered)
+                self.assertNotIn('img', parser.tags)
+                self.assertIn('&lt;img', rendered)
+
     def test_every_named_command_appends_one_numbered_run_with_its_statuses(self):
         self.run_checks(1)
         self.ledger(cart='true', price='true')

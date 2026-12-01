@@ -19,6 +19,8 @@ import sys
 import tempfile
 import time
 
+from run_store import RunError, Store
+
 KEEP_RUNS = 2
 MEASURED = ('PASS', 'FAIL', 'WAIT')
 VERDICT = {'VERIFIED': 'VER', 'HOLLOW': 'HOL', 'SKIPPED': 'UNV'}
@@ -163,38 +165,57 @@ def _commit(root):
 
 
 # --- recording one run ----------------------------------------------------------------------
-def load_history(run_dir):
-    path = os.path.join(run_dir, 'history.jsonl')
+def load_history(run_dir, safe=None):
+    safe = safe or Store(run_dir)._safe
+    path = safe(os.path.join(run_dir, 'history.jsonl'))
     try:
         return [json.loads(l) for l in Path(path).read_text(encoding='utf-8').splitlines() if l.strip()]
-    except OSError:
+    except FileNotFoundError:
         return []
     except ValueError as e:
         raise ValueError(f'{path}: {e}') from e
 
 
-def record(view, result, root):
+def _atomic_text(path, text, safe):
+    """Readers see the old complete file or the new complete file, never a torn write."""
+    path = safe(path)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=os.path.dirname(path),
+                                         delete=False) as stream:
+            temporary = stream.name
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        safe(path)
+        os.replace(temporary, path)
+        temporary = None
+        Store._sync_dir(os.path.dirname(path))
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def record(view, result, root, safe=None):
     """Append this command's outcome as the next numbered run and file its artifacts."""
     paths = view['paths']
     run_dir = paths['run_dir']
-    n = len(load_history(run_dir)) + 1
-    store = artifacts_dir(run_dir)
-    current, target = os.path.join(store, 'current'), os.path.join(store, f'R{n}')
+    safe = safe or Store(root)._safe
+    history = load_history(run_dir, safe)
+    n = len(history) + 1
+    store = safe(artifacts_dir(run_dir))
+    current, target = safe(os.path.join(store, 'current')), safe(os.path.join(store, f'R{n}'))
     files = {}
     if os.path.exists(target):
         raise ValueError(f'artifact target already exists: {target}; reconcile the orphan before recording')
-    if os.path.isdir(current) and os.listdir(current):
+    moved = os.path.isdir(current) and bool(os.listdir(current))
+    if moved:
         shutil.move(current, target)
         for base, _, names in os.walk(target):
             for name in sorted(names):
-                rel = os.path.relpath(os.path.join(base, name), target).replace(os.sep, '/')
+                rel = os.path.relpath(safe(os.path.join(base, name)), target).replace(os.sep, '/')
                 files.setdefault(_tc_of(rel), []).append(rel)
     os.makedirs(current, exist_ok=True)
-    kept = sorted((int(d[1:]) for d in os.listdir(store) if re.fullmatch(r'R\d+', d)), reverse=True)
-    for old in kept:
-        if old >= n - KEEP_RUNS + 1:
-            continue
-        shutil.rmtree(os.path.join(store, f'R{old}'), ignore_errors=True)
     argv = result.get('argv') or []
     has_flag = lambda flag: any(a == flag or a.startswith(flag + '=') for a in argv)
     entry = {'n': n, 'at': result.get('at') or time.time(), 'commit': _commit(root),
@@ -208,8 +229,19 @@ def record(view, result, root):
              'reqs': read_lines(os.path.join(paths['goalrun_dir'], 'reqs.txt')),
              'cases': read_cases(paths['testcases']),
              'artifacts': {k: sorted(v) for k, v in sorted(files.items())}}
-    with open(os.path.join(run_dir, 'history.jsonl'), 'a', encoding='utf-8') as f:
-        f.write(json.dumps(entry, ensure_ascii=False, sort_keys=True) + '\n')
+    text = ''.join(json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n' for item in history + [entry])
+    try:
+        _atomic_text(os.path.join(run_dir, 'history.jsonl'), text, safe)
+    except (OSError, ValueError, RunError):
+        # A failure before publication leaves the old history and fresh captures retryable.
+        # If directory fsync failed after replace, the entry is already visible: keep its files.
+        if moved and load_history(run_dir, safe) == history:
+            os.rmdir(safe(current))
+            shutil.move(safe(target), current)
+        raise
+    for name in os.listdir(store):
+        if re.fullmatch(r'R\d+', name) and int(name[1:]) < n - KEEP_RUNS + 1:
+            shutil.rmtree(safe(os.path.join(store, name)), ignore_errors=True)
     return entry
 
 
@@ -226,7 +258,7 @@ def _reqs_of(row_id, what, reqs):
     return found or [row_id]
 
 
-def _evidence(run, tcs, kinds_of, run_dir=None):
+def _evidence(run, tcs, kinds_of, run_dir=None, safe=None):
     """[(tc, kind, file or None)] for one run: one entry per declared kind of each test case."""
     out = []
     files = run.get('artifacts', {}) if run else {}
@@ -235,14 +267,16 @@ def _evidence(run, tcs, kinds_of, run_dir=None):
             match = None
             for rel in files.get(tc, []):
                 candidate = f"artifacts/R{run['n']}/{rel}"
-                if kind_matches(kind, rel) and (run_dir is None or os.path.isfile(os.path.join(run_dir, candidate))):
+                full = safe(os.path.join(run_dir, candidate)) if run_dir is not None else None
+                if kind_matches(kind, rel) and (full is None or os.path.isfile(full)):
                     match = candidate
                     break
             out.append({'tc': tc, 'kind': kind, 'file': match})
     return out
 
 
-def build(runs, evidence=False, only=None, run_dir=None):
+def build(runs, evidence=False, only=None, run_dir=None, safe=None):
+    safe = safe or (Store(run_dir)._safe if run_dir is not None else None)
     state, states = {}, []
     previous_fingerprint = None
     for run in runs:
@@ -283,7 +317,7 @@ def build(runs, evidence=False, only=None, run_dir=None):
             st['verify'] = 'MAN' if manual else 'UNV'
         if st['status'] == 'WAIT' or manual:
             st['verify'] = st['verify'] if st['verify'] in ('VER',) else 'MAN'
-        ev = _evidence(run, tcs, kinds, run_dir)
+        ev = _evidence(run, tcs, kinds, run_dir, safe)
         return {'status': st['status'], 'verify': st['verify'], 'tcs': tcs, 'ev': ev,
                 'have': sum(1 for e in ev if e['file']), 'need': len(ev)}
 
@@ -328,13 +362,14 @@ def _flatten(labels, prefix=''):
             yield f'{prefix}{k}', v
 
 
-def translate(model, lang, run_dir):
+def translate(model, lang, run_dir, safe=None):
     """Labels: built in for en/vi, else from the cache. Content (requirement text, goal): the cache.
     Returns (labels, untranslated count, cache path or None)."""
-    labels = json.loads(json.dumps(LABELS['en']))
+    labels = json.loads(json.dumps(LABELS.get(lang, LABELS['en'])))
     if lang == 'en':
         return labels, 0, None
-    path = os.path.join(run_dir, f'translations.{lang}.json')
+    safe = safe or Store(run_dir)._safe
+    path = safe(os.path.join(run_dir, f'translations.{lang}.json'))
     try:
         cache = json.loads(Path(path).read_text(encoding='utf-8'))
     except FileNotFoundError:
@@ -344,9 +379,7 @@ def translate(model, lang, run_dir):
     if not isinstance(cache, dict):
         raise ValueError(f'{path}: translation cache must be an object')
     sources = [r['what'] for r in model['rows']] + ([model['goal']] if model['goal'] else [])
-    if lang in LABELS:
-        labels = json.loads(json.dumps(LABELS[lang]))
-    else:
+    if lang not in LABELS:
         sources += [v for _, v in _flatten(LABELS['en'])]
     changed = False
     for s in sources:
@@ -354,15 +387,7 @@ def translate(model, lang, run_dir):
             cache[s] = ''
             changed = True
     if changed:
-        temp = None
-        try:
-            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=run_dir, delete=False) as f:
-                temp = f.name
-                f.write(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + '\n')
-            os.replace(temp, path)
-        finally:
-            if temp and os.path.exists(temp):
-                os.unlink(temp)
+        _atomic_text(path, json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + '\n', safe)
     tr = lambda s: cache.get(s) or s
     for r in model['rows']:
         r['what'] = tr(r['what'])
@@ -375,14 +400,14 @@ def translate(model, lang, run_dir):
 
 
 # --- output -----------------------------------------------------------------------------------
-def _attach_text(model, run_dir, rel_base):
+def _attach_text(model, run_dir, rel_base, safe):
     """Point evidence at the page's folder and inline short text evidence for the preview."""
     for row in model['rows']:
         for key in ('ev_now', 'ev_prev'):
             for e in row.get(key, []):
                 if not e['file']:
                     continue
-                full = os.path.join(run_dir, e['file'])
+                full = safe(os.path.join(run_dir, e['file']))
                 if not os.path.exists(full):
                     e['file'] = None
                     continue
@@ -451,27 +476,37 @@ def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=Fal
         raise ValueError(f'--lang takes a language tag such as en, vi or pt-BR, not {lang!r}')
     view = store.inspect(run_id)
     run_dir = view['paths']['run_dir']
-    runs = load_history(run_dir)
+    runs = load_history(run_dir, store._safe)
     if not runs:
         sys.stderr.write(f'no runs recorded for {run_id} yet: run its checks (--run {run_id} ...) first\n')
         return 1
     only = [s.strip() for s in only.split(',') if s.strip()] if only else None
-    model = build(runs, evidence=evidence or action == 'evidence', only=only, run_dir=run_dir)
+    model = build(runs, evidence=evidence or action == 'evidence', only=only, run_dir=run_dir, safe=store._safe)
     if action == 'evidence':
         lines, missing = evidence_lines(model)
         print('row\ttest case\tkind\tstate\tfile')
         print('\n'.join(lines) if lines else '(no test case declares evidence in testcases.md)')
         print(f"{len(lines) - missing}/{len(lines)} present, {missing} missing")
         return 1 if missing else 0
-    labels, untranslated, cache = translate(model, lang, run_dir)
+    labels, untranslated, cache = translate(model, lang, run_dir, store._safe)
     if untranslated:
         sys.stderr.write(f'{untranslated} untranslated string(s) shown in English: fill them in {cache}, '
                          f'then run report again\n')
     target = out or (None if fmt == 'md' else os.path.join(run_dir, 'report.html' if lang == 'en' else f'report.{lang}.html'))
-    _attach_text(model, run_dir, os.path.dirname(os.path.abspath(target)) if target and target != '-' else run_dir)
+    _attach_text(model, run_dir, os.path.dirname(os.path.abspath(target)) if target and target != '-' else run_dir,
+                 store._safe)
     text = render_md(model, labels, run_id) if fmt == 'md' else render_html(model, labels, lang, run_id)
     if target and target != '-':
-        Path(target).write_text(text, encoding='utf-8')
+        full = os.path.abspath(target)
+        if os.path.commonpath((store.root, full)) == store.root:
+            output_safe = store._safe
+        else:
+            # An explicit --out may leave the workspace, but must not follow a leaf symlink.
+            def output_safe(path):
+                if os.path.islink(path):
+                    raise ValueError(f'output path is symlinked: {path}')
+                return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+        _atomic_text(full, text, output_safe)
         print(target)
     else:
         sys.stdout.write(text)

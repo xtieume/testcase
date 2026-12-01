@@ -15,7 +15,7 @@ class PluginTests(unittest.TestCase):
     def test_hermes_registers_catalog_as_paths(self):
         path = ROOT / '.hermes-plugin' / '__init__.py'
         self.assertTrue(path.is_file(), 'Hermes adapter is missing')
-        spec = importlib.util.spec_from_file_location('testcase_hermes', path)
+        spec = importlib.util.spec_from_file_location('proveit_hermes', path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         registered = {}
@@ -44,7 +44,7 @@ class PluginTests(unittest.TestCase):
             plugin.mkdir()
             path = plugin / '__init__.py'
             shutil.copy2(original, path)
-            spec = importlib.util.spec_from_file_location('testcase_flattened', path)
+            spec = importlib.util.spec_from_file_location('proveit_flattened', path)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
 

@@ -8,9 +8,9 @@ dependency is needed.
 Clone to a permanent location and link each skill into OpenCode's skill directory:
 
 ```bash
-git clone https://github.com/xtieume/proveit.git ~/.config/opencode/testcase
+git clone https://github.com/xtieume/proveit.git ~/.config/opencode/proveit
 mkdir -p ~/.config/opencode/skills
-for skill in ~/.config/opencode/testcase/.agents/skills/*; do
+for skill in ~/.config/opencode/proveit/.agents/skills/*; do
   ln -s "$skill" ~/.config/opencode/skills/
 done
 ```
@@ -36,7 +36,7 @@ load `testcase` or ask `write test cases for spec.md`.
 
 ## Update and uninstall
 
-Run `git -C ~/.config/opencode/testcase pull --ff-only` and restart OpenCode.
+Run `git -C ~/.config/opencode/proveit pull --ff-only` and restart OpenCode.
 Link any newly added skill folders. To uninstall, remove only the proveit links
 you created in the skill directory.
 

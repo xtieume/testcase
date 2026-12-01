@@ -5,15 +5,15 @@
 From a local checkout:
 
 ```bash
-git clone https://github.com/xtieume/testcase.git
-codex plugin marketplace add ./testcase
+git clone https://github.com/xtieume/proveit.git
+codex plugin marketplace add ./proveit
 codex plugin add proveit@proveit-marketplace
 ```
 
 After this change is published, install directly from GitHub:
 
 ```bash
-codex plugin marketplace add xtieume/testcase
+codex plugin marketplace add xtieume/proveit
 codex plugin add proveit@proveit-marketplace
 ```
 
@@ -28,9 +28,9 @@ For a Codex version without plugin support, clone the repository to a permanent
 location and link each skill into the native user skill directory:
 
 ```bash
-git clone https://github.com/xtieume/testcase.git ~/.codex/testcase
+git clone https://github.com/xtieume/proveit.git ~/.codex/proveit
 mkdir -p ~/.agents/skills
-for skill in ~/.codex/testcase/.agents/skills/*; do
+for skill in ~/.codex/proveit/.agents/skills/*; do
   ln -s "$skill" ~/.agents/skills/
 done
 ```
@@ -46,7 +46,7 @@ Keep one installation method active to avoid duplicate skill entries.
 
 For a Git marketplace, run `codex plugin marketplace upgrade proveit-marketplace`,
 then refresh/reinstall proveit in the plugin browser. For the native fallback,
-run `git -C ~/.codex/testcase pull --ff-only` and restart Codex; newly added skills
+run `git -C ~/.codex/proveit pull --ff-only` and restart Codex; newly added skills
 need new links.
 
 Uninstall the plugin with `codex plugin remove proveit@proveit-marketplace`.

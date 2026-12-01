@@ -8,14 +8,14 @@
 <p align="center"><strong>Agent báo xong? Bắt nó chứng minh.</strong></p>
 
 <p align="center">
-  <a href=".claude-plugin/plugin.json"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Ftestcase%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square"></a>
+  <a href=".claude-plugin/plugin.json"><img alt="Version" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fxtieume%2Fproveit%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=6c63ff&style=flat-square"></a>
   <img alt="Claude Code" src="https://img.shields.io/badge/Claude_Code-ready-d97757?style=flat-square">
   <img alt="Codex" src="https://img.shields.io/badge/Codex-ready-412991?style=flat-square">
   <img alt="ZCode" src="https://img.shields.io/badge/ZCode-ready-informational?style=flat-square">
   <img alt="Cursor" src="https://img.shields.io/badge/Cursor-ready-black?style=flat-square">
   <img alt="Antigravity" src="https://img.shields.io/badge/Antigravity-ready-4285F4?style=flat-square">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/xtieume/testcase?color=green&style=flat-square"></a>
-  <a href="https://github.com/xtieume/testcase/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xtieume/testcase?color=f5a623&style=flat-square"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/xtieume/proveit?color=green&style=flat-square"></a>
+  <a href="https://github.com/xtieume/proveit/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/xtieume/proveit?color=f5a623&style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -65,7 +65,7 @@ Bốn sơ đồ về chuỗi đó, và về cách `goalrun` quyết định mộ
 
 1. Cài plugin (ví dụ Claude Code; [host khác xem bên dưới](#cài-đặt)):
    ```bash
-   claude plugin marketplace add xtieume/testcase
+   claude plugin marketplace add xtieume/proveit
    claude plugin install proveit@proveit-marketplace
    ```
 2. Đưa nó một spec: *"viết test case cho spec.md"*.
@@ -102,25 +102,25 @@ Owner mới chạy lại `--verify` toàn ledger trước khi báo xong. Chi ti�
 **Claude Code** — cài qua marketplace, lấy toàn bộ skill trong repo:
 
 ```bash
-claude plugin marketplace add xtieume/testcase
+claude plugin marketplace add xtieume/proveit
 claude plugin install proveit@proveit-marketplace
 ```
 
 **ZCode** — cùng luồng, đọc `.zcode-plugin/`:
 
 ```bash
-zcode plugin marketplace add xtieume/testcase
+zcode plugin marketplace add xtieume/proveit
 zcode plugin install proveit@proveit-marketplace
 ```
 
 **Codex app / CLI** — thêm marketplace của repo rồi cài plugin:
 
 ```bash
-codex plugin marketplace add xtieume/testcase
+codex plugin marketplace add xtieume/proveit
 codex plugin add proveit@proveit-marketplace
 ```
 
-Với bản clone local, dùng `codex plugin marketplace add ./testcase`.
+Với bản clone local, dùng `codex plugin marketplace add ./proveit`.
 Trong app, chọn marketplace `proveit` ở Plugins. Mở phiên mới sau khi cài.
 Xem [hướng dẫn Codex](.codex/INSTALL.md) cho CLI cũ, Windows và cập nhật.
 Đây là marketplace của repo, tách biệt với thư mục plugin công khai của OpenAI.
@@ -130,15 +130,15 @@ Xem [hướng dẫn Codex](.codex/INSTALL.md) cho CLI cũ, Windows và cập nh�
 | Host | Cài đặt | Đóng gói |
 | ---- | ------- | -------- |
 | Cursor | Thêm URL GitHub vào Settings → Plugins nếu phiên bản hỗ trợ, hoặc dùng native skills bên dưới | `.cursor-plugin/plugin.json` |
-| Devin CLI | `devin plugins install xtieume/testcase` | `.devin-plugin/plugin.json` + `skills/` ở root |
-| Kimi Code | `/plugins install https://github.com/xtieume/testcase` | `.kimi-plugin/plugin.json` |
-| Hermes Agent | `hermes plugins install xtieume/testcase --enable` | `.hermes-plugin/` đăng ký từng skill |
-| Muse | Clone repo, rồi `muse plugins install ./testcase` | `.muse-plugin/` liệt kê từng skill |
-| Gemini CLI | `gemini extensions install https://github.com/xtieume/testcase` | `gemini-extension.json` + `skills/` ở root |
-| Pi | `pi install git:github.com/xtieume/testcase` | `package.json` → `pi.skills` |
-| Factory Droid | `droid plugin marketplace add https://github.com/xtieume/testcase`, rồi `droid plugin install proveit@proveit-marketplace` | Marketplace tương thích Claude |
-| GitHub Copilot CLI | `copilot plugin marketplace add xtieume/testcase`, rồi `copilot plugin install proveit@proveit-marketplace` | Marketplace tương thích Claude |
-| Qwen Code | `qwen extensions install xtieume/testcase` | Marketplace tương thích Claude |
+| Devin CLI | `devin plugins install xtieume/proveit` | `.devin-plugin/plugin.json` + `skills/` ở root |
+| Kimi Code | `/plugins install https://github.com/xtieume/proveit` | `.kimi-plugin/plugin.json` |
+| Hermes Agent | `hermes plugins install xtieume/proveit --enable` | `.hermes-plugin/` đăng ký từng skill |
+| Muse | Clone repo, rồi `muse plugins install ./proveit` | `.muse-plugin/` liệt kê từng skill |
+| Gemini CLI | `gemini extensions install https://github.com/xtieume/proveit` | `gemini-extension.json` + `skills/` ở root |
+| Pi | `pi install git:github.com/xtieume/proveit` | `package.json` → `pi.skills` |
+| Factory Droid | `droid plugin marketplace add https://github.com/xtieume/proveit`, rồi `droid plugin install proveit@proveit-marketplace` | Marketplace tương thích Claude |
+| GitHub Copilot CLI | `copilot plugin marketplace add xtieume/proveit`, rồi `copilot plugin install proveit@proveit-marketplace` | Marketplace tương thích Claude |
+| Qwen Code | `qwen extensions install xtieume/proveit` | Marketplace tương thích Claude |
 
 Trước khi các file này được publish, cài từ bản clone local nếu host hỗ trợ.
 Mở phiên mới sau khi cài. Workflow yêu cầu subagent độc lập cần host có công cụ
@@ -149,9 +149,9 @@ tham khảo [các adapter của Superpowers](https://github.com/obra/superpowers
 rồi liên kết từng skill vào project cần dùng:
 
 ```bash
-git clone https://github.com/xtieume/testcase.git /absolute/path/to/testcase
+git clone https://github.com/xtieume/proveit.git /absolute/path/to/proveit
 mkdir -p .agents/skills
-for skill in /absolute/path/to/testcase/.agents/skills/*; do
+for skill in /absolute/path/to/proveit/.agents/skills/*; do
   ln -s "$skill" .agents/skills/
 done
 ```

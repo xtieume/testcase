@@ -8,7 +8,7 @@ dependency is needed.
 Clone to a permanent location and link each skill into OpenCode's skill directory:
 
 ```bash
-git clone https://github.com/xtieume/testcase.git ~/.config/opencode/testcase
+git clone https://github.com/xtieume/proveit.git ~/.config/opencode/testcase
 mkdir -p ~/.config/opencode/skills
 for skill in ~/.config/opencode/testcase/.agents/skills/*; do
   ln -s "$skill" ~/.config/opencode/skills/
@@ -25,7 +25,7 @@ From the target project, with the clone outside that project:
 
 ```bash
 mkdir -p .agents/skills
-for skill in /absolute/path/to/testcase/.agents/skills/*; do
+for skill in /absolute/path/to/proveit/.agents/skills/*; do
   ln -s "$skill" .agents/skills/
 done
 ```

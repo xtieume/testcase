@@ -208,14 +208,15 @@ def record(view, result, root, safe=None):
     files = {}
     if os.path.exists(target):
         raise ValueError(f'artifact target already exists: {target}; reconcile the orphan before recording')
-    moved = os.path.isdir(current) and bool(os.listdir(current))
-    if moved:
-        shutil.move(current, target)
-        for base, _, names in os.walk(target):
+    has_captures = os.path.isdir(current) and bool(os.listdir(current))
+    if has_captures:
+        # Validate every capture before moving: a rejected symlink must not strand R<n>.
+        for base, dirs, names in os.walk(current):
+            for name in dirs:
+                safe(os.path.join(base, name))
             for name in sorted(names):
-                rel = os.path.relpath(safe(os.path.join(base, name)), target).replace(os.sep, '/')
+                rel = os.path.relpath(safe(os.path.join(base, name)), current).replace(os.sep, '/')
                 files.setdefault(_tc_of(rel), []).append(rel)
-    os.makedirs(current, exist_ok=True)
     argv = result.get('argv') or []
     has_flag = lambda flag: any(a == flag or a.startswith(flag + '=') for a in argv)
     entry = {'n': n, 'at': result.get('at') or time.time(), 'commit': _commit(root),
@@ -230,14 +231,20 @@ def record(view, result, root, safe=None):
              'cases': read_cases(paths['testcases']),
              'artifacts': {k: sorted(v) for k, v in sorted(files.items())}}
     text = ''.join(json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n' for item in history + [entry])
+    filed = False
     try:
+        if has_captures:
+            os.rename(current, target)
+            filed = True
+        os.makedirs(current, exist_ok=True)
         _atomic_text(os.path.join(run_dir, 'history.jsonl'), text, safe)
     except (OSError, ValueError, RunError):
         # A failure before publication leaves the old history and fresh captures retryable.
         # If directory fsync failed after replace, the entry is already visible: keep its files.
-        if moved and load_history(run_dir, safe) == history:
-            os.rmdir(safe(current))
-            shutil.move(safe(target), current)
+        if filed and load_history(run_dir, safe) == history:
+            if os.path.exists(current):
+                os.rmdir(safe(current))
+            os.rename(safe(target), current)
         raise
     for name in os.listdir(store):
         if re.fullmatch(r'R\d+', name) and int(name[1:]) < n - KEEP_RUNS + 1:
@@ -254,7 +261,8 @@ def kind_matches(kind, rel):
 
 
 def _reqs_of(row_id, what, reqs):
-    found = [r for r in reqs if re.search(rf'(?<![\w.-]){re.escape(r)}(?![\w.-])', f'{row_id} {what}')]
+    found = [r for r in reqs if re.search(rf'(?<![\w.-]){re.escape(r)}(?![\w.-])',
+                                        f'{row_id} {what}', re.IGNORECASE)]
     return found or [row_id]
 
 
@@ -294,7 +302,7 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None):
                 cur['status'] = status
             elif status:
                 cur['verify'] = '' if run.get('inputs_changed') else VERDICT.get(status, status)
-                if cur['status'] == '—' and status == 'VERIFIED':
+                if status == 'VERIFIED':
                     cur['status'] = 'PASS'
         states.append(state)
     last = runs[-1] if runs else {'ledger': [], 'reqs': [], 'cases': {}}
@@ -304,25 +312,28 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None):
         raise ValueError('--only: unknown row ID(s): ' + ', '.join(sorted(unknown)))
     rows, summaries = [], []
 
-    def row_view(entry, run_index):
+    def row_view(entry, run_index, validate_files=True):
         row_id, what = entry[0], entry[1]
         manual = len(entry) > 2 and entry[2]
         run = runs[run_index]
-        reqs = _reqs_of(row_id, what, run.get('reqs') or [])
+        reqs = {r.casefold() for r in _reqs_of(row_id, what, run.get('reqs') or [])}
         cases = run.get('cases') or {}
-        tcs = sorted(tc for tc, c in cases.items() if c.get('req') in reqs)
+        tcs = sorted(tc for tc, c in cases.items() if c.get('req', '').casefold() in reqs)
         kinds = {tc: cases[tc].get('evidence', []) for tc in tcs}
         st = dict(states[run_index].get(row_id, {'status': '—', 'verify': ''}))
         if st['status'] == 'PASS' and not st['verify']:
             st['verify'] = 'MAN' if manual else 'UNV'
         if st['status'] == 'WAIT' or manual:
             st['verify'] = st['verify'] if st['verify'] in ('VER',) else 'MAN'
-        ev = _evidence(run, tcs, kinds, run_dir, safe)
+        ev = _evidence(run, tcs, kinds, run_dir if validate_files else None, safe)
         return {'status': st['status'], 'verify': st['verify'], 'tcs': tcs, 'ev': ev,
                 'have': sum(1 for e in ev if e['file']), 'need': len(ev)}
 
     for i, run in enumerate(runs):
-        views = [row_view(e, i) for e in run.get('ledger') or [] if not wanted or e[0] in wanted]
+        # Retention intentionally removes older files; their recorded counts remain history.
+        retained = run['n'] >= last.get('n', 0) - KEEP_RUNS + 1
+        views = [row_view(e, i, validate_files=retained) for e in run.get('ledger') or []
+                 if not wanted or e[0] in wanted]
         count = lambda f: sum(1 for v in views if f(v))
         summaries.append({
             'n': run['n'], 'at': run.get('at'), 'time': _time(run.get('at')), 'commit': run.get('commit', ''), 'mode': run.get('mode', ''),
@@ -347,8 +358,10 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None):
             row['ev_now'], row['ev_prev'] = now['ev'], prev['ev'] if prev else []
         rows.append(row)
     cur = summaries[-1] if summaries else {}
-    done = not wanted and not last.get('subset') and last.get('mode') != 'only' and bool(rows) and all(r['now']['status'] == 'PASS' for r in rows) and \
-        not any(r['now']['verify'] in ('HOL', 'UNV') for r in rows) and (not evidence or not cur.get('missing'))
+    done = (not wanted and not last.get('subset') and last.get('mode') != 'only'
+            and last.get('exit_code', 0) == 0 and bool(rows)
+            and all(r['now']['status'] == 'PASS' and r['now']['verify'] in ('VER', 'MAN') for r in rows)
+            and (not evidence or not cur.get('missing')))
     return {'runs': summaries, 'rows': rows, 'evidence': evidence, 'done': done,
             'goal': last.get('goal', ''), 'n': cur.get('n'), 'prev_n': summaries[-2]['n'] if len(summaries) > 1 else None}
 

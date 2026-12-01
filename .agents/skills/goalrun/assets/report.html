@@ -137,9 +137,10 @@ const evCell=(r,side)=>{const ev=side==='prev'?r.ev_prev:r.ev_now,st=side==='pre
  const kinds=[...new Set(ev.map(e=>e.kind))],cls=st==='FAIL'?'bad':st==='WAIT'?'warnb':'good';
  const thumb=first?'<span class="th '+cls+'"><img src="'+esc(first.src)+'" alt="" loading="lazy"></span>':vid?'<span class="th vid '+cls+'"><video src="'+esc(vid.src)+'#t=60" muted preload="metadata"></video></span>':'<span class="th log '+cls+'">'+kb(kinds[0])+'</span>';
  const media=first||vid;return'<span class="evc">'+thumb+'<span class="cnt'+(have<ev.length?' s warn':'')+'">'+(media?kinds.map(kb).join(' ')+' ':kinds.slice(1).map(kb).join(' ')+(kinds.length>1?' ':''))+have+'/'+ev.length+(have<ev.length?' · '+esc(L.missing)+' '+(ev.length-have):'')+'</span></span>'};
-const why=r=>[r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?esc(L.why_regressed)+' '+R+prev.n:r.now.status==='FAIL'?esc(L.why_fail):'',r.now.verify==='HOL'?esc(L.why_hol):'',r.now.status==='WAIT'?esc(L.why_wait):'',missing(r)?(r.need-r.have)+' '+esc(L.why_missing):''].filter(Boolean).join(' · ');
-const rank=r=>r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?0:r.now.status==='FAIL'?1:r.now.verify==='HOL'?2:missing(r)?3:4;
-const att=rows.filter(r=>r.now.status!=='PASS'||r.now.verify==='HOL'||missing(r)).sort((a,b)=>rank(a)-rank(b));
+const unproven=r=>r.now.status==='PASS'&&!['VER','MAN'].includes(r.now.verify);
+const why=r=>[r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?esc(L.why_regressed)+' '+R+prev.n:r.now.status==='FAIL'?esc(L.why_fail):'',r.now.verify==='HOL'?esc(L.why_hol):unproven(r)?esc(r.now.verify==='UNV'?L.w_unv:r.now.verify):'',r.now.status==='WAIT'?esc(L.why_wait):'',missing(r)?(r.need-r.have)+' '+esc(L.why_missing):''].filter(Boolean).join(' · ');
+const rank=r=>r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?0:r.now.status==='FAIL'?1:r.now.verify==='HOL'?2:unproven(r)?3:missing(r)?4:5;
+const att=rows.filter(r=>r.now.status!=='PASS'||unproven(r)||missing(r)).sort((a,b)=>rank(a)-rank(b));
 const PV=prev?R+prev.n:'',NV=R+cur.n;
 const rowHtml=(r,withWhy)=>'<tr data-id="'+esc(r.id)+'" data-tags="'+esc([r.now.status,r.now.verify,r.prev&&r.prev.status!==r.now.status?'CHANGED':'',missing(r)?'MISSING':''].join(' '))+'" data-text="'+esc((r.id+' '+r.what).toLowerCase())+'"><td><code>'+esc(r.id)+'</code></td>'+(prev?'<td>'+bd(r.prev?r.prev.status:'—')+'</td>':'')+'<td>'+bd(r.now.status)+'</td><td>'+bd(r.now.verify)+'</td><td>'+r.tc+'</td>'
  +(D.evidence?(prev?'<td>'+evCell(r,'prev')+'</td>':'')+'<td>'+evCell(r,'now')+'</td>':'')+'<td>'+esc(r.what)+(prev&&!r.prev?' <span class="new">'+esc(L.new_rows)+'</span>':'')+'</td>'+(withWhy?'<td>'+why(r)+'</td>':'')+'</tr>';

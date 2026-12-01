@@ -24,6 +24,8 @@ cache into the run directory (or the requested output path). No model writes the
 - **Subsets never say DONE.** `--only` scopes rows, counts and evidence to the named IDs;
   unknown IDs are errors. A filtered report, or a latest run measured with `--only` or subset `--verify ID`, says
   NOT DONE even when every selected row passes. Unverified automated passes also block DONE.
+  Failed verification verdicts and a nonzero latest command exit also block DONE; a successful
+  VERIFIED result includes a passing measurement, even after an earlier FAIL or WAIT.
 
 ## Commands
 
@@ -57,7 +59,8 @@ lists what needs attention, and lists every row with a filter and a search box.
   runner's log, the response the test asserted on). Outline the region that proves the case
   before a screenshot (green when it holds, red when it does not).
 - **Retention.** Only the two latest runs keep their files, which is what before/after needs.
-  The counts of every run stay in `history.jsonl`.
+  The counts of every run stay in `history.jsonl`. Summaries of pruned runs use those recorded
+  paths; retained runs and previews check that files still exist on disk.
 - **Missing is not passing.** A declared kind with no matching file is `missing`; `--evidence`
   and `evidence` exit 1 and the page says NOT DONE.
 - **Kinds count requirements, not unique files.** One file may satisfy overlapping kinds

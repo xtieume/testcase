@@ -60,6 +60,115 @@ class ReportTests(unittest.TestCase):
         run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'PASS'}}
         self.assertFalse(report.build([run])['done'])
 
+    def test_failed_verification_and_nonzero_exit_never_claim_done(self):
+        import report
+        base = {'ledger': [['A', 'a']], 'fingerprint': {'source': 'same'}}
+        for status in ('BREAK FAILED', 'CRASHED', 'FLAKY', 'STUCK', 'BLAST', 'UNSWEPT', 'UNKNOWN'):
+            with self.subTest(status=status):
+                runs = [dict(base, n=1, rows={'A': 'PASS'}),
+                        dict(base, n=2, rows={'A': status}, exit_code=1)]
+                self.assertFalse(report.build(runs)['done'])
+                runs[-1]['exit_code'] = 0
+                self.assertFalse(report.build(runs)['done'])
+        runs = [dict(base, n=1, rows={'A': 'VERIFIED'}),
+                dict(base, n=2, rows={}, exit_code=2)]
+        self.assertFalse(report.build(runs)['done'])
+
+    def test_verified_result_promotes_a_previous_failure_or_wait_to_pass(self):
+        import report
+        for status in ('FAIL', 'WAIT'):
+            with self.subTest(status=status):
+                base = {'ledger': [['A', 'a', status == 'WAIT']], 'fingerprint': {'source': 'same'}}
+                runs = [dict(base, n=1, rows={'A': status}),
+                        dict(base, n=2, rows={'A': 'VERIFIED'}, exit_code=0)]
+                model = report.build(runs)
+                self.assertEqual(model['rows'][0]['now'], {'status': 'PASS', 'verify': 'VER'})
+                self.assertTrue(model['done'])
+
+    def test_pruned_history_keeps_counts_but_retained_runs_check_disk(self):
+        import report
+        base = {'ledger': [['A', 'a']], 'rows': {'A': 'VERIFIED'},
+                'cases': {'TC-1': {'req': 'A', 'evidence': ['IMG']}},
+                'artifacts': {'TC-1': ['TC-1.png']}}
+        runs = [dict(base, n=n) for n in range(1, 4)]
+        model = report.build(runs, evidence=True, run_dir=str(self.folder()))
+        self.assertEqual([r['have'] for r in model['runs']], [1, 0, 0])
+        self.assertEqual(model['rows'][0]['have'], 0)
+        self.assertIsNone(model['rows'][0]['ev_prev'][0]['file'])
+
+    def test_requirement_case_matching_keeps_declared_evidence(self):
+        import report
+        run = {'n': 1, 'ledger': [['A', 'req-cart works']], 'reqs': ['REQ-CART'],
+               'rows': {'A': 'VERIFIED'}, 'cases': {'TC-1': {'req': 'req-CART', 'evidence': ['IMG']}}}
+        model = report.build([run], evidence=True)
+        self.assertEqual(model['runs'][0]['tc'], 1)
+        self.assertEqual(model['runs'][0]['missing'], 1)
+        self.assertFalse(model['done'])
+        self.run_checks(1)
+        cases = self.folder() / 'testcase/testcases.md'
+        cases.write_text(CASES.replace(' | REQ-CART |', ' | req-cart |'))
+        self.run_checks(1)
+        out = self.cli('evidence', 'shop', '--only', 'REQ-CART', code=1)
+        self.assertIn('0/3 present', out.stdout)
+
+    def test_artifact_validation_failure_leaves_recording_retryable(self):
+        import report
+        from run_store import RunError, Store
+        current = self.folder() / 'artifacts/current'
+        current.mkdir(parents=True)
+        outside = self.root / 'outside.png'
+        outside.write_text('outside')
+        link = current / 'TC-1.png'
+        link.symlink_to(outside)
+        store = Store(self.root)
+        with self.assertRaises(RunError):
+            report.record(store.inspect('shop'), {}, str(self.root))
+        self.assertTrue(link.is_symlink())
+        self.assertFalse((self.folder() / 'artifacts/R1').exists())
+        link.unlink()
+        (current / 'TC-1.png').write_text('fresh')
+        report.record(store.inspect('shop'), {}, str(self.root))
+        self.assertEqual(len(self.history()), 1)
+
+    def test_failure_recreating_current_rolls_back_artifact_move(self):
+        import report
+        from run_store import Store
+        from unittest.mock import patch
+        current = self.folder() / 'artifacts/current'
+        current.mkdir(parents=True)
+        (current / 'TC-1.png').write_text('fresh')
+        store = Store(self.root)
+        with patch.object(report.os, 'makedirs', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(OSError, 'disk full'):
+                report.record(store.inspect('shop'), {}, str(self.root))
+        self.assertTrue((current / 'TC-1.png').is_file())
+        self.assertFalse((self.folder() / 'artifacts/R1').exists())
+        self.assertEqual(self.history(), [])
+
+    def test_abbreviated_report_flags_are_rejected(self):
+        for action, option in (('inspect', '--form=md'), ('evidence', '--evi'), ('report', '--lan=vi')):
+            with self.subTest(action=action, option=option):
+                out = self.cli(action, 'shop', option, code=2)
+                self.assertIn('unrecognized arguments', out.stderr)
+
+    @unittest.skipUnless(shutil.which('node'), 'optional JavaScript renderer check needs Node')
+    def test_unverified_passes_appear_in_attention_with_a_reason(self):
+        import report
+        model = report.build([{'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'PASS'}}])
+        page = report.render_html(model, report.LABELS['en'], 'en', 'shop')
+        data = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+        script = page.split('<script>')[1].split('</script>')[0]
+        harness = '''
+const data=JSON.parse(process.argv[1]);
+const app={};
+global.document={getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:app},
+ querySelector(){return {}},querySelectorAll(){return []}};
+'''
+        out = subprocess.run(['node', '-e', harness + script + '\nconsole.log(app.innerHTML);', data],
+                             capture_output=True, text=True, check=True)
+        self.assertIn('Needs attention', out.stdout)
+        self.assertIn(report.LABELS['en']['w_unv'], out.stdout.split('Needs attention')[1])
+
     def test_subset_scopes_counts_and_evidence_but_never_claims_done(self):
         import report
         base = {'ledger': [['A', 'a'], ['B', 'b']], 'fingerprint': {'source': 'x'},

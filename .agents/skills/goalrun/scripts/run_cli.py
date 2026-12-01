@@ -929,7 +929,7 @@ def initialize_run(store, engine, args):
 
 
 def lifecycle(engine, argv):
-    parser = argparse.ArgumentParser(description='Persistent goalrun lifecycle (JSON output)')
+    parser = argparse.ArgumentParser(description='Persistent goalrun lifecycle (JSON output)', allow_abbrev=False)
     parser.add_argument('action', choices=ACTIONS)
     parser.add_argument('run_id', nargs='?')
     parser.add_argument('--goal')

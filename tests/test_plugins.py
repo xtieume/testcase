@@ -65,18 +65,35 @@ class PluginTests(unittest.TestCase):
 
     def test_every_manifest_names_the_same_plugin(self):
         claude = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())
-        names = {'package.json': json.loads((ROOT / 'package.json').read_text())['name'],
-                 'gemini-extension.json': json.loads((ROOT / 'gemini-extension.json').read_text())['name']}
+        drift = {}
+
+        def check(where, entry):
+            display = entry.get('displayName') or entry.get('interface', {}).get('displayName')
+            for field, value in (('name', entry.get('name')), ('displayName', display),
+                                 ('description', entry.get('description'))):
+                if value is not None and value != claude[field if field != 'displayName' else 'name']:
+                    drift[f'{where}.{field}'] = value
+
+        for file in ('package.json', 'gemini-extension.json'):
+            check(file, json.loads((ROOT / file).read_text()))
         for path in [*ROOT.glob('.*-plugin/*.json'), *ROOT.glob('.agents/plugins/*.json')]:
             data = json.loads(path.read_text())
-            for i, plugin in enumerate(data.get('plugins', [data])):
-                names[f'{path.relative_to(ROOT)}[{i}]'] = plugin['name']
-        self.assertEqual({k: v for k, v in names.items() if v != claude['name']}, {})
+            where = str(path.relative_to(ROOT))
+            if 'plugins' in data:
+                self.assertTrue(data['plugins'], f'{where} lists no plugins')
+                self.assertEqual(data['name'], claude['name'] + '-marketplace', where)
+                for i, plugin in enumerate(data['plugins']):
+                    check(f'{where}[{i}]', plugin)
+            else:
+                check(where, data)
+        self.assertEqual(drift, {})
         # Hermes reads YAML: a plain scalar holding ': ' breaks the parse, so the
         # description must be a double-quoted (JSON-compatible) string.
-        fields = dict(line.split(': ', 1) for line in
-                      (ROOT / '.hermes-plugin/plugin.yaml').read_text().splitlines()
-                      if line.strip() and not line.lstrip().startswith('#'))
+        lines = [line for line in (ROOT / '.hermes-plugin/plugin.yaml').read_text().splitlines()
+                 if line.strip() and not line.lstrip().startswith('#')]
+        bad = [line for line in lines if ': ' not in line]
+        self.assertEqual(bad, [], '.hermes-plugin/plugin.yaml: expected one "key: value" per line')
+        fields = dict(line.split(': ', 1) for line in lines)
         self.assertEqual(fields['name'], claude['name'])
         self.assertEqual(json.loads(fields['description']), claude['description'])
 

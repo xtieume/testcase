@@ -63,6 +63,22 @@ class PluginTests(unittest.TestCase):
             module.register(ctx)
             self.assertEqual(ctx.skills, {'fixture': 'fixture skill'})
 
+    def test_every_manifest_names_the_same_plugin(self):
+        claude = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())
+        names = {'package.json': json.loads((ROOT / 'package.json').read_text())['name'],
+                 'gemini-extension.json': json.loads((ROOT / 'gemini-extension.json').read_text())['name']}
+        for path in ROOT.glob('.*-plugin/*.json'):
+            data = json.loads(path.read_text())
+            for i, plugin in enumerate(data.get('plugins', [data])):
+                names[f'{path.relative_to(ROOT)}[{i}]'] = plugin['name']
+        self.assertEqual({k: v for k, v in names.items() if v != claude['name']}, {})
+        # Hermes reads YAML: a plain scalar holding ': ' breaks the parse, so the
+        # description must be a double-quoted (JSON-compatible) string.
+        fields = dict(line.split(': ', 1) for line in
+                      (ROOT / '.hermes-plugin/plugin.yaml').read_text().splitlines() if line)
+        self.assertEqual(fields['name'], claude['name'])
+        self.assertEqual(json.loads(fields['description']), claude['description'])
+
     def test_release_syncs_versions_and_new_muse_skills(self):
         script = ROOT / 'scripts' / 'sync_plugins.py'
         self.assertTrue(script.is_file(), 'Release sync script is missing')

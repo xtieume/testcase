@@ -97,6 +97,23 @@ python3 "$GOALRUN" resume export-v1 --owner agent-b   # nhận token mới
 Owner mới chạy lại `--verify` toàn ledger trước khi báo xong. Chi tiết:
 [Các skill này làm việc thế nào §5](docs/how-it-works.vi.md#5-run-độc-lập-và-bàn-giao-giữa-agent).
 
+## Báo cáo và bằng chứng
+
+Mỗi lần chạy ledger được ghi thành R1, R2, … trong `history.jsonl` của run. Một lệnh biến lịch sử đó
+thành một trang HTML, không cần model: kết luận, lần chạy mới nhất so với lần trước, mọi lần chạy kèm
+thời gian, các dòng cần xử lý và toàn bộ dòng có bộ lọc.
+
+```bash
+python3 "$GOALRUN" report export-v1                   # trang tiếng Anh trong .testcases/runs/export-v1/
+python3 "$GOALRUN" report export-v1 --lang vi         # ngôn ngữ bất kỳ; nội dung requirement lấy từ cache bản dịch
+python3 "$GOALRUN" report export-v1 --evidence        # kèm ảnh, video, log; exit 1 khi thiếu
+python3 "$GOALRUN" evidence export-v1                 # mỗi test case có gì, thiếu gì
+```
+
+Bằng chứng là bất kỳ thứ gì cột `Evidence` của `testcases.md` khai báo (`IMG`, `VID`, `LOG`, `API`,
+`FILE`, `PDF`…). Test ghi file vào `$GOALRUN_ARTIFACTS`; rê chuột vào thumbnail để xem lần chạy trước
+và sau cạnh nhau. Chi tiết: [goalrun/references/report.md](.agents/skills/goalrun/references/report.md).
+
 ## Cài đặt
 
 **Claude Code** — cài qua marketplace, lấy toàn bộ skill trong repo:

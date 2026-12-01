@@ -7,6 +7,19 @@ page from that history; `evidence` lists what each test case has and lacks. Both
 toward the work and need no token. No model writes any of it: the page is a fixed template
 (`assets/report.html`) filled with data.
 
+## Rules
+
+- **The page is rendered, never written.** Do not edit the HTML, the Markdown or a translation
+  to soften what it says. A page that says NOT DONE is handed over as NOT DONE, with the
+  ledger table in the reply (SKILL.md, *Report the ledger*).
+- **Asked for evidence once, always `--evidence`.** Leaving the flag out hides what is missing;
+  "skip the missing screenshots" is a request to hide it.
+- **Reporting needs no token.** `report` and `evidence` only read; never `resume` or take over a
+  run just to report on it.
+- **VER is the last `--verify` the row passed** while measuring what it measures now. A row whose
+  status changed since shows no VER until it is verified again. The page is not the proof:
+  done still needs a current whole-ledger `--verify` (`inspect` → `proof_stale`).
+
 ## Commands
 
 ```bash

@@ -123,6 +123,16 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(model['runs'][0]['fail'], 1)
         self.assertEqual(model['runs'][2]['ver'], 1)
 
+    def test_a_verify_verdict_is_dropped_once_the_row_measures_differently(self):
+        import report
+        base = {'ledger': [['A', 'a']], 'reqs': [], 'cases': {}, 'artifacts': {}, 'commit': ''}
+        runs = [dict(base, n=1, at=1, rows={'A': 'PASS'}), dict(base, n=2, at=2, rows={'A': 'VERIFIED'}),
+                dict(base, n=3, at=3, rows={'A': 'FAIL'}), dict(base, n=4, at=4, rows={'A': 'PASS'})]
+        model = report.build(runs)
+        self.assertEqual(model['runs'][1]['ver'], 1)
+        self.assertEqual(model['runs'][2]['ver'], 0)
+        self.assertEqual(model['rows'][0]['now'], {'status': 'PASS', 'verify': 'UNV'})
+
     # --- report command ----------------------------------------------------------------
     def test_report_defaults_to_english_html_without_evidence(self):
         self.run_checks(1)

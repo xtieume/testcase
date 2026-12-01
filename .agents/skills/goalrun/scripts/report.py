@@ -233,6 +233,8 @@ def build(runs, evidence=False, only=None):
         for row_id, status in (run.get('rows') or {}).items():
             cur = state.setdefault(row_id, {'status': '—', 'verify': ''})
             if status in MEASURED:
+                if cur['status'] not in ('—', status):
+                    cur['verify'] = ''  # proven against other behaviour: verify again
                 cur['status'] = status
             elif status:
                 cur['verify'] = VERDICT.get(status, status)

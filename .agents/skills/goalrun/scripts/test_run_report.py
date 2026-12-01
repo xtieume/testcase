@@ -281,6 +281,102 @@ global.innerWidth=1200;global.innerHeight=800;
         self.assertEqual(history_mode, 0o600)
         self.assertEqual(cache_mode, 0o600)
 
+    def test_report_out_refuses_to_overwrite_run_store_state(self):
+        self.run_checks(1)
+        self.cli('report', 'shop', '--lang', 'vi')
+        history_before = (self.folder() / 'history.jsonl').read_bytes()
+        for rel in ('history.jsonl', 'manifest.json', 'checkpoint.json', '.report.lock',
+                    'translations.vi.json', 'goalrun/ledger.tsv', 'artifacts/R1/x.html'):
+            with self.subTest(rel=rel):
+                out = self.cli('report', 'shop', '--out', str(self.folder() / rel), code=2)
+                self.assertIn('store state', out.stderr)
+        out = self.cli('report', 'shop', '--out', str(self.folder().parent / 'shop.lock'), code=2)
+        self.assertIn('store state', out.stderr)
+        self.assertEqual((self.folder() / 'history.jsonl').read_bytes(), history_before)
+
+    def test_malformed_history_entry_names_file_and_exits_two(self):
+        self.run_checks(1)
+        for bad in ('{"rows": {"REQ-CART": "PASS"}}\n',
+                    '{"n": 1, "rows": "bad", "ledger": []}\n',
+                    '{"n": 1, "rows": {}, "ledger": "bad"}\n'):
+            with self.subTest(bad=bad.strip()):
+                (self.folder() / 'history.jsonl').write_text(bad)
+                out = self.cli('report', 'shop', code=2)
+                self.assertIn('history.jsonl', out.stderr)
+                self.assertNotIn('Traceback', out.stderr)
+
+    def test_report_blocks_done_when_workspace_changes_after_verification(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'REQ-CART\tCart keeps items after reload\t'
+            'python3 -c "assert open(\'feature.txt\').read() == \'old\\n\'"\t-\t'
+            'feature.txt :: old :: broken\n')
+        self.cli('--run', 'shop', '--token', self.token, '--verify')
+        fresh = self.cli('report', 'shop', '--format', 'md')
+        self.assertIn('**DONE**', fresh.stdout)
+        (self.root / 'feature.txt').write_text('edited\n')
+        stale = self.cli('report', 'shop', '--format', 'md')
+        self.assertIn('**NOT DONE**', stale.stdout)
+        self.assertIn('changed after the latest run', stale.stdout)
+
+    def test_reqs_with_descriptions_attach_evidence_cases(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART: Cart keeps items after reload\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'CHECK-CART\tCovers REQ-CART end to end\ttrue\t-\t\n')
+        self.cli('--run', 'shop', '--token', self.token, '--only', 'CHECK-CART')
+        out = self.cli('evidence', 'shop', code=1)
+        self.assertIn('TC-CART-001', out.stdout)
+        self.assertIn('missing', out.stdout)
+
+    def test_verify_mutations_do_not_overwrite_passing_artifacts(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')
+        check = ('python3 -c "import os, pathlib; '
+                 'text = pathlib.Path(\'feature.txt\').read_text().strip(); '
+                 'p = pathlib.Path(os.environ[\'GOALRUN_ARTIFACTS\']) / \'TC-CART-001\'; '
+                 'p.mkdir(parents=True, exist_ok=True); '
+                 '(p / \'proof.log\').write_text(text); '
+                 'assert text == \'old\'"')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            f'REQ-CART\tCart keeps items\t{check}\t-\tfeature.txt :: old :: broken\n')
+        self.cli('--run', 'shop', '--token', self.token, '--verify')
+        saved = self.folder() / 'artifacts/R1/TC-CART-001/proof.log'
+        self.assertEqual(saved.read_text(), 'old')
+
+    def test_run_level_blockers_are_rendered_in_not_done_reports(self):
+        import report
+        run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'VERIFIED'},
+               'fingerprint': {'source': 'same'}}
+        filtered = report.build([run], only='A')
+        self.assertEqual(filtered['blockers'], ['filtered'])
+        md = report.render_md(filtered, report.LABELS['en'], 'shop')
+        self.assertIn('filtered view (--only)', md)
+        if shutil.which('node'):
+            page = report.render_html(filtered, report.LABELS['en'], 'en', 'shop')
+            data = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+            script = page.split('<script>')[1].split('</script>')[0]
+            harness = '''
+const data=JSON.parse(process.argv[1]);
+const app={};
+global.document={getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:app},
+ querySelector(){return {}},querySelectorAll(){return []},addEventListener(){}};
+'''
+            out = subprocess.run(['node', '-e', harness + script + '\nconsole.log(app.innerHTML);', data],
+                                 capture_output=True, text=True, check=True)
+            self.assertIn('filtered view (--only)', out.stdout)
+
+    def test_artifact_src_url_encodes_reserved_characters(self):
+        import report
+        capture = self.folder() / 'artifacts/R1/TC-1/shot #1?v=2.png'
+        capture.parent.mkdir(parents=True)
+        capture.write_text('png')
+        run = {'n': 1, 'ledger': [['A', 'a']], 'rows': {'A': 'PASS'},
+               'cases': {'TC-1': {'req': 'A', 'evidence': ['IMG']}},
+               'artifacts': {'TC-1': ['TC-1/shot #1?v=2.png']}}
+        model = report.build([run], evidence=True, run_dir=str(self.folder()))
+        item = model['rows'][0]['ev_now'][0]
+        self.assertEqual(item['file'], 'artifacts/R1/TC-1/shot #1?v=2.png')
+        self.assertEqual(item['src'], 'artifacts/R1/TC-1/shot%20%231%3Fv%3D2.png')
+
     def test_abbreviated_report_flags_are_rejected(self):
         for action, option in (('inspect', '--form=md'), ('evidence', '--evi'), ('report', '--lan=vi')):
             with self.subTest(action=action, option=option):

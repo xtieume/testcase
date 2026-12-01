@@ -57,6 +57,11 @@ LABELS = {
         'why_regressed': 'Regressed since', 'why_fail': 'Check fails',
         'why_hol': 'Check stays green under its break', 'why_wait': 'Needs a person',
         'why_missing': 'evidence missing',
+        'b_filtered': 'filtered view (--only) — not the whole ledger',
+        'b_subset': 'latest run measured a subset or no rows — run the whole ledger',
+        'b_exit_nonzero': 'latest command exited nonzero',
+        'b_stale': 'workspace or ledger changed after the latest run — rerun checks',
+        'b_empty': 'no requirements in ledger',
     },
     'vi': {
         'title': 'Báo cáo', 'run': 'Lần chạy', 'runs_of': '/', 'generated': 'tạo lúc',
@@ -82,6 +87,11 @@ LABELS = {
         'why_regressed': 'Hỏng lại so với', 'why_fail': 'Check không đạt',
         'why_hol': 'Phá code mà check vẫn xanh', 'why_wait': 'Cần người duyệt',
         'why_missing': 'thiếu bằng chứng',
+        'b_filtered': 'chỉ xem một phần (--only) — chưa đủ toàn bộ ledger',
+        'b_subset': 'lần chạy gần nhất chỉ đo một phần hoặc chưa đo dòng nào — cần chạy toàn bộ ledger',
+        'b_exit_nonzero': 'lệnh gần nhất thoát khác 0',
+        'b_stale': 'code hoặc ledger đã thay đổi sau lần chạy gần nhất — cần chạy lại',
+        'b_empty': 'ledger chưa có requirement nào',
     },
 }
 
@@ -136,12 +146,25 @@ def read_ledger(path):
     return rows
 
 
+def _req_id(line):
+    return line.partition(':')[0].strip()
+
+
 def read_lines(path):
+    ids, seen = [], set()
     try:
-        return [l.strip() for l in Path(path).read_text(encoding='utf-8-sig').splitlines()
-                if l.strip() and not l.lstrip().startswith('#')]
+        lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
     except OSError:
-        return []
+        return ids
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        rid = _req_id(line)
+        if rid and rid not in seen:
+            seen.add(rid)
+            ids.append(rid)
+    return ids
 
 
 def _commit(root):
@@ -187,8 +210,9 @@ def kind_matches(kind, rel):
 
 
 def _reqs_of(row_id, what, reqs):
-    found = [r for r in reqs if re.search(rf'(?<![\w.-]){re.escape(r)}(?![\w.-])',
-                                        f'{row_id} {what}', re.IGNORECASE)]
+    ids = [_req_id(r) for r in reqs if _req_id(r)]
+    found = [r for r in ids if re.search(rf'(?<![\w.-]){re.escape(r)}(?![\w.-])',
+                                         f'{row_id} {what}', re.IGNORECASE)]
     return found or [row_id]
 
 
@@ -209,11 +233,12 @@ def _evidence(run, tcs, kinds_of, capture=None):
     return out
 
 
-def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, rel_base=None):
+def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, rel_base=None,
+          current_fingerprint=None):
     if run_dir is not None and files is None:
         files = Store(run_dir).reports(run_dir, safe)
         with files.lock():
-            return build(runs, evidence, only, run_dir, safe, files, rel_base)
+            return build(runs, evidence, only, run_dir, safe, files, rel_base, current_fingerprint)
     captures = {}
     def capture(n, rel):
         key = n, rel
@@ -300,15 +325,25 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
             row['ev_now'], row['ev_prev'] = now['ev'], prev['ev'] if prev else []
         rows.append(row)
     cur = summaries[-1] if summaries else {}
-    done = (not selected and not last.get('subset') and last.get('mode') != 'only'
-            and last.get('exit_code', 0) == 0 and bool(last.get('rows')) and bool(rows)
+    blockers = []
+    if selected:
+        blockers.append('filtered')
+    if last.get('subset') or last.get('mode') == 'only' or not last.get('rows'):
+        blockers.append('subset')
+    if last.get('exit_code', 0) != 0:
+        blockers.append('exit_nonzero')
+    if current_fingerprint is not None and (not last.get('fingerprint') or last.get('fingerprint') != current_fingerprint):
+        blockers.append('stale')
+    if not rows:
+        blockers.append('empty')
+    done = (not blockers
             and all(r['now']['status'] == 'PASS' and r['now']['verify'] in ('VER', 'MAN') for r in rows)
             and (not evidence or not cur.get('missing')))
     items = [dict(e, row=row_id) for row_id, view in (views_by_run[-1] if views_by_run else {}).items()
              for e in view['ev']]
     evidence_result = {'items': items, 'have': cur.get('have', 0), 'need': cur.get('need', 0),
                        'missing': cur.get('need', 0) - cur.get('have', 0)}
-    return {'runs': summaries, 'rows': rows, 'evidence': evidence, 'done': done,
+    return {'runs': summaries, 'rows': rows, 'evidence': evidence, 'done': done, 'blockers': blockers,
             'evidence_result': evidence_result,
             'goal': last.get('goal', ''), 'n': cur.get('n'), 'prev_n': summaries[-2]['n'] if len(summaries) > 1 else None}
 
@@ -380,6 +415,8 @@ def render_md(model, labels, run_id):
     out = [f"# {L['title']}: {run_id}", '',
            f"**{L['done'] if model['done'] else L['not_done']}** · R{model['n']}"
            + (f" · {L['before_after']}: R{model['prev_n']} → R{model['n']}" if model['prev_n'] else ''), '']
+    if model.get('blockers'):
+        out += ['> ' + ' · '.join(L.get('b_' + k, k) for k in model['blockers']), '']
     runs = model['runs']
     if runs:
         cur, prev = runs[-1], runs[-2] if len(runs) > 1 else None
@@ -413,17 +450,18 @@ def evidence_lines(model):
     return lines, result['missing']
 
 
-def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=False, only=None):
+def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=False, only=None,
+            current_fingerprint=None):
     """`report` / `evidence` for one run. Returns the exit code."""
     if not re.fullmatch(r'[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*', lang or ''):
         raise ValueError(f'--lang takes a language tag such as en, vi or pt-BR, not {lang!r}')
     view = store.inspect(run_id)
     files = store.reports(view['paths']['run_dir'])
     with files.lock():
-        return _command(files, run_id, action, fmt, lang, out, evidence, only)
+        return _command(files, run_id, action, fmt, lang, out, evidence, only, current_fingerprint)
 
 
-def _command(files, run_id, action, fmt, lang, out, evidence, only):
+def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fingerprint=None):
     run_dir = files.run_dir
     runs = files.history()
     if not runs:
@@ -432,7 +470,8 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only):
     target = out or (None if fmt == 'md' else os.path.join(run_dir, 'report.html' if lang == 'en' else f'report.{lang}.html'))
     rel_base = os.path.realpath(os.path.dirname(os.path.abspath(target))) if target and target != '-' else run_dir
     model = build(runs, evidence=evidence or action == 'evidence', only=only,
-                  run_dir=run_dir, files=files, rel_base=rel_base)
+                  run_dir=run_dir, files=files, rel_base=rel_base,
+                  current_fingerprint=current_fingerprint)
     if action == 'evidence':
         lines, missing = evidence_lines(model)
         print('row\ttest case\tkind\tstate\tfile')

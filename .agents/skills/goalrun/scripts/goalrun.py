@@ -475,31 +475,40 @@ def run_check(cmd, timeout=1800, cwd=None, row_id=None, phase='measurement', det
     detail = {} if detail is None else detail
     if not _pycache:
         _pycache.append(tempfile.mkdtemp(prefix='goalrun-pycache-'))
-    with tempfile.TemporaryFile() as out:
-        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
-                             stderr=subprocess.STDOUT, start_new_session=True,
-                             env={**os.environ, 'PYTHONPYCACHEPREFIX': _pycache[0]},
-                             pass_fds=(SESSION.workspace_fd,) if SESSION is not None else ())
-        try:
-            code = p.wait(timeout)
-        except subprocess.TimeoutExpired:
-            _kill_group(p)
+    scratch_artifacts = (tempfile.mkdtemp(prefix='goalrun-verify-artifacts-')
+                         if phase != 'measurement' and 'GOALRUN_ARTIFACTS' in os.environ else None)
+    env = {**os.environ, 'PYTHONPYCACHEPREFIX': _pycache[0]}
+    if scratch_artifacts is not None:
+        env['GOALRUN_ARTIFACTS'] = scratch_artifacts
+    try:
+        with tempfile.TemporaryFile() as out:
+            p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+                                 stderr=subprocess.STDOUT, start_new_session=True,
+                                 env=env,
+                                 pass_fds=(SESSION.workspace_fd,) if SESSION is not None else ())
+            try:
+                code = p.wait(timeout)
+            except subprocess.TimeoutExpired:
+                _kill_group(p)
+                out.seek(0)
+                if SESSION is not None:
+                    SESSION.record_check(cmd, p.returncode, out.read().decode('utf-8', errors='replace'), True,
+                                         row_id=row_id, phase=phase, passed=False,
+                                         note=f'timed out after {timeout}s', row_hash=row_hash)
+                return False, f'timed out after {timeout}s', True
+            except KeyboardInterrupt:
+                _kill_group(p)
+                out.seek(0)
+                if SESSION is not None:
+                    SESSION.record_check(cmd, p.returncode, out.read().decode('utf-8', errors='replace'), False,
+                                         row_id=row_id, phase=phase, passed=False, note='interrupted',
+                                         row_hash=row_hash)
+                raise
             out.seek(0)
-            if SESSION is not None:
-                SESSION.record_check(cmd, p.returncode, out.read().decode('utf-8', errors='replace'), True,
-                                     row_id=row_id, phase=phase, passed=False,
-                                     note=f'timed out after {timeout}s', row_hash=row_hash)
-            return False, f'timed out after {timeout}s', True
-        except KeyboardInterrupt:
-            _kill_group(p)
-            out.seek(0)
-            if SESSION is not None:
-                SESSION.record_check(cmd, p.returncode, out.read().decode('utf-8', errors='replace'), False,
-                                     row_id=row_id, phase=phase, passed=False, note='interrupted',
-                                     row_hash=row_hash)
-            raise
-        out.seek(0)
-        text = out.read().decode('utf-8', errors='replace')
+            text = out.read().decode('utf-8', errors='replace')
+    finally:
+        if scratch_artifacts is not None:
+            shutil.rmtree(scratch_artifacts, ignore_errors=True)
     # misfire() quotes this text in a printed note: it must not carry the writer token either
     detail['text'] = text.replace(SESSION.token, '[redacted]') if SESSION is not None and SESSION.token else text
     ok, note = code == 0, None

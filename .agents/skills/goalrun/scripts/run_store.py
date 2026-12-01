@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+from urllib.parse import quote
 import uuid
 
 
@@ -329,16 +330,58 @@ class ReportFiles:
     def write_text(self, name, text):
         self.store.atomic_text(self.path(name), text)
 
+    RESERVED_FILES = frozenset({'manifest.json', 'checkpoint.json', 'history.jsonl', '.report.lock'})
+    RESERVED_DIRS = frozenset({'goalrun', 'docs-review', 'testcase', 'artifacts', 'evidence'})
+
     def publish(self, path, text, external=False):
+        full = os.path.abspath(os.fspath(path))
+        try:
+            in_runs = os.path.commonpath((self.store.runs, full)) == self.store.runs
+        except ValueError:
+            in_runs = False
+        if in_runs:
+            name = os.path.basename(full)
+            if os.path.dirname(full) != self.run_dir or name in self.RESERVED_FILES or \
+                    name in self.RESERVED_DIRS or (name.startswith('translations.') and name.endswith('.json')):
+                raise RunError(f'refusing to overwrite run store state: {path}')
         self.store.atomic_text(path, text, external=external, mode=0o644)
 
+    @staticmethod
+    def _validate_history_entry(entry, line_no):
+        if not isinstance(entry, dict):
+            raise ValueError(f'line {line_no}: entry must be an object')
+        if type(entry.get('n')) is not int or entry['n'] <= 0:
+            raise ValueError(f'line {line_no}: n must be a positive integer')
+        if not isinstance(entry.get('rows'), dict):
+            raise ValueError(f'line {line_no}: rows must be an object')
+        ledger = entry.get('ledger')
+        if not isinstance(ledger, list) or any(
+                not isinstance(r, list) or len(r) < 2 or not isinstance(r[0], str) or not isinstance(r[1], str)
+                for r in ledger):
+            raise ValueError(f'line {line_no}: ledger must be a list of [id, what, ...] rows')
+        if 'reqs' in entry and (not isinstance(entry['reqs'], list) or
+                                any(not isinstance(r, str) for r in entry['reqs'])):
+            raise ValueError(f'line {line_no}: reqs must be a list of strings')
+        if 'cases' in entry and not isinstance(entry['cases'], dict):
+            raise ValueError(f'line {line_no}: cases must be an object')
+        if 'artifacts' in entry and (
+                not isinstance(entry['artifacts'], dict) or
+                any(not isinstance(k, str) or not isinstance(v, list) or
+                    any(not isinstance(p, str) for p in v)
+                    for k, v in entry['artifacts'].items())):
+            raise ValueError(f'line {line_no}: artifacts must map test case IDs to path lists')
+
     def history(self):
+        path = self.path('history.jsonl')
         try:
-            return [json.loads(line) for line in self.read_text('history.jsonl').splitlines() if line.strip()]
+            entries = [json.loads(line) for line in self.read_text('history.jsonl').splitlines() if line.strip()]
+            for line_no, entry in enumerate(entries, 1):
+                self._validate_history_entry(entry, line_no)
+            return entries
         except FileNotFoundError:
             return []
         except ValueError as exc:
-            raise ValueError(f'{self.path("history.jsonl")}: {exc}') from exc
+            raise ValueError(f'{path}: {exc}') from exc
 
     def start_session(self):
         with self.lock():
@@ -396,7 +439,7 @@ class ReportFiles:
         if not os.path.isfile(full):
             return None
         item = {'file': f'artifacts/R{n}/{rel}',
-                'src': os.path.relpath(full, rel_base).replace(os.sep, '/')}
+                'src': quote(os.path.relpath(full, rel_base).replace(os.sep, '/'), safe='/')}
         if include_text:
             try:
                 with open(full, encoding='utf-8', errors='replace') as stream:

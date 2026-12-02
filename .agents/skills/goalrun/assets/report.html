@@ -95,7 +95,7 @@ const stats=[cell('REQ',cur.req,prev&&prev.req),cell('TC',cur.tc,prev&&prev.tc),
 if(D.evidence)stats.push(html`<div class="stat"><label>${L.evidence_col}</label><span>${cur.have}/${cur.need}</span>${prev?html`<small>${R}${prev.n}: ${prev.have}/${prev.need} ${dl(prev.have,cur.have)}</small>`:''}</div>`);
 // A verdict
 const vr=(n,cls,badge,text)=>n?html`<div class="vr"><span class="n s ${cls}">${n}</span>${badge}<span>${text}</span></div>`:'';
-const BLOCKER_TAG={filtered:'ONLY',subset:'SUBSET',exit_nonzero:'EXIT',stale:'STALE',history_gap:'GAP',empty:'EMPTY'};
+const BLOCKER_TAG={filtered:'ONLY',subset:'SUBSET',exit_nonzero:'EXIT',stale:'STALE',history_gap:'GAP',empty:'EMPTY',proof_missing:'PROOF',proof_invalidated:'PROOF',proof_ownership:'OWNER',proof_format:'PROOF',proof_runtime:'PROOF',proof_source:'PROOF','proof_run-inputs':'PROOF',proof_spec:'PROOF'};
 const blockers=(D.blockers||[]).map(k=>html`<div class="vr"><span class="n s warn">!</span>${bd('WAIT','',BLOCKER_TAG[k]||k)}<span>${L['b_'+k]||k}</span></div>`);
 sections.push(panel('A',L.verdict,html`<div class="verdict2"><div class="vh">${bd(D.done?'PASS':'FAIL','',D.done?L.done:L.not_done)}<span class="mut">${R}${cur.n} · ${T(cur)}</span></div>${blockers}${vr(cur.fail,'err',bd('FAIL'),L.w_fail)}${vr(cur.hol,'warn',bd('HOL'),L.w_hol)}${vr(cur.wait,'warn',bd('WAIT'),L.w_wait)}${D.evidence?vr(cur.missing,'warn',html`${kb('IMG')}…`,L.w_missing):''}${vr(regress.length,'err',html`${R}${prev?prev.n:''}`,L.w_regressed)}${vr(cur.unv,'mut',bd('UNV'),L.w_unv)}<div class="vf"><div><span class="n s ok">${cur.ver}</span>${bd('VER')}<span>${L.demo}</span></div><div><span class="n">${cur.pass}/${cur.req}</span>${bd('PASS')}<span>${L.reached}</span></div></div></div>`));
 // B before/after

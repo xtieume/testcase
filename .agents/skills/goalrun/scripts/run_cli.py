@@ -962,9 +962,10 @@ def lifecycle(engine, argv):
     if a.action in ('report', 'evidence'):
         if not a.run_id:
             raise RunError('select a run id explicitly')
-        current_fingerprint = fingerprint(store, store.inspect(a.run_id), engine)
+        # the same view `inspect` prints: report can never say DONE while inspect says proof_stale
+        run_state = evidence_view(store, store.inspect(a.run_id), engine)
         return report.command(store, a.run_id, a.action, a.format, a.lang, a.out, a.evidence, a.only,
-                              current_fingerprint=current_fingerprint)
+                              run_state=run_state)
     if a.action == 'list':
         if a.run_id:
             raise RunError('list does not take a run id')

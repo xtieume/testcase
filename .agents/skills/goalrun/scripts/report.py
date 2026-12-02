@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 
+import goalrun
 from run_store import Store
 
 KEEP_RUNS = 2
@@ -61,9 +62,17 @@ LABELS = {
         'b_filtered': 'filtered view (--only) — not the whole ledger',
         'b_subset': 'latest run measured a subset or no rows — run the whole ledger',
         'b_exit_nonzero': 'latest command exited nonzero',
-        'b_stale': 'workspace or ledger changed after the latest run — rerun checks',
+        'b_stale': 'workspace, inputs or owner changed after the latest run — rerun checks',
         'b_history_gap': 'latest command was not recorded in history — rerun checks',
         'b_empty': 'no requirements in ledger',
+        'b_proof_missing': 'no whole-ledger --verify has passed yet — run --verify',
+        'b_proof_invalidated': 'a run after the last --verify failed or changed inputs — rerun --verify',
+        'b_proof_ownership': 'the run was taken over by another owner after the last --verify — rerun --verify',
+        'b_proof_format': 'the last --verify was recorded in an older format — rerun --verify',
+        'b_proof_runtime': 'checker or environment changed since the last --verify — rerun --verify',
+        'b_proof_source': 'workspace source changed since the last --verify — rerun --verify',
+        'b_proof_run-inputs': 'ledger, requirements, signoffs, waivers or test cases changed since the last --verify — rerun --verify',
+        'b_proof_spec': 'spec changed since the last --verify — rerun --verify',
     },
     'vi': {
         'title': 'Báo cáo', 'run': 'Lần chạy', 'runs_of': '/', 'generated': 'tạo lúc',
@@ -93,9 +102,17 @@ LABELS = {
         'b_filtered': 'chỉ xem một phần (--only) — chưa đủ toàn bộ ledger',
         'b_subset': 'lần chạy gần nhất chỉ đo một phần hoặc chưa đo dòng nào — cần chạy toàn bộ ledger',
         'b_exit_nonzero': 'lệnh gần nhất thoát khác 0',
-        'b_stale': 'code hoặc ledger đã thay đổi sau lần chạy gần nhất — cần chạy lại',
+        'b_stale': 'code, đầu vào hoặc người phụ trách đã thay đổi sau lần chạy gần nhất — cần chạy lại',
         'b_history_gap': 'lệnh gần nhất chưa được ghi vào history — cần chạy lại',
         'b_empty': 'ledger chưa có requirement nào',
+        'b_proof_missing': 'chưa có lần --verify toàn bộ ledger nào đạt — cần chạy --verify',
+        'b_proof_invalidated': 'một lần chạy sau --verify gần nhất bị lỗi hoặc đổi đầu vào — cần chạy lại --verify',
+        'b_proof_ownership': 'lần chạy đã được chủ khác tiếp quản sau --verify gần nhất — cần chạy lại --verify',
+        'b_proof_format': '--verify gần nhất được ghi theo định dạng cũ — cần chạy lại --verify',
+        'b_proof_runtime': 'công cụ kiểm tra hoặc môi trường đã đổi sau --verify gần nhất — cần chạy lại --verify',
+        'b_proof_source': 'mã nguồn đã đổi sau --verify gần nhất — cần chạy lại --verify',
+        'b_proof_run-inputs': 'ledger, requirement, chữ ký duyệt, miễn trừ hoặc test case đã đổi sau --verify gần nhất — cần chạy lại --verify',
+        'b_proof_spec': 'spec đã đổi sau --verify gần nhất — cần chạy lại --verify',
     },
 }
 
@@ -106,69 +123,59 @@ def _cells(line):
 
 
 def read_cases(path):
-    """{TC id: {'req', 'evidence': [kinds]}} from every table with ID and Req columns."""
-    cases = {}
-    try:
-        lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
-    except FileNotFoundError:
-        return cases
-    header = None
-    for i, line in enumerate(lines):
-        if not line.strip().startswith('|'):
-            header = None
-            continue
-        cells = _cells(line)
-        if header is None:
-            low = [c.lower() for c in cells]
-            if 'id' in low and 'req' in low and i + 1 < len(lines) and \
-                    set(lines[i + 1].replace('|', '').strip()) <= set('-: '):
-                header = low
-            continue
-        if set(line.replace('|', '').strip()) <= set('-: '):
-            continue
-        row = dict(zip(header, cells))
-        tc = row.get('id', '')
-        if not tc or 'OBSOLETE' in tc.upper() or 'OBSOLETE' in row.get('test case', '').upper():
-            continue
-        kinds = [k.strip().upper() for k in re.split(r'[,;/+]', row.get('evidence', ''))]
-        cases[tc] = {'req': row.get('req', ''), 'evidence': [k for k in kinds if k.lower() not in NO_EVIDENCE]}
-    return cases
-
-
-def read_ledger(path):
-    rows = []
+    """{TC id: {'req', 'evidence': [kinds]}}, read the way testcase's summarize.py reads tables:
+    every table with a Priority column, else the biggest table with ID and Req columns. An
+    auxiliary ID/Req table (a coverage map) never replaces the cases; a live ID twice is an error."""
     try:
         text = Path(path).read_text(encoding='utf-8-sig')
     except FileNotFoundError:
-        return rows
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith('#'):
+        return {}
+    separator = lambda line: set(line.replace('|', '').strip()) <= set('-: ')
+    tables, block = [], []
+    for line in text.splitlines() + ['']:
+        if line.strip().startswith('|'):
+            block.append(line)
             continue
-        cells = line.split('\t')
-        manual = len(cells) > 2 and cells[2].strip().startswith('MANUAL:')
-        rows.append([cells[0].strip(), cells[1].strip() if len(cells) > 1 else '', manual])
-    return rows
+        if len(block) > 2 and separator(block[1]):
+            header = [c.lower() for c in _cells(block[0])]
+            if 'id' in header and 'req' in header:
+                tables.append((header, [dict(zip(header, _cells(l))) for l in block[2:] if not separator(l)]))
+        block = []
+    chosen = [t for t in tables if 'priority' in t[0]] or sorted(tables, key=lambda t: -len(t[1]))[:1]
+    cases = {}
+    for _, rows in chosen:
+        for row in rows:
+            tc = row.get('id', '')
+            if not tc or 'OBSOLETE' in tc.upper() or 'OBSOLETE' in row.get('test case', '').upper():
+                continue
+            if tc in cases:
+                raise ValueError(f'{path}: duplicate test case ID {tc} — every live case needs its own ID')
+            kinds = [k.strip().upper() for k in re.split(r'[,;/+]', row.get('evidence', ''))]
+            cases[tc] = {'req': row.get('req', ''), 'evidence': [k for k in kinds if k.lower() not in NO_EVIDENCE]}
+    return cases
+
+
+def _engine_read(read, path):
+    """The engine's own parser, so history reads the ledger and requirements exactly as the
+    checks and linters do. Only an absent file is empty; anything malformed is an error."""
+    if not os.path.lexists(path):
+        return []
+    try:
+        return read(path)
+    except goalrun.Misuse as e:
+        raise ValueError(str(e)) from e
+
+
+def read_ledger(path):
+    return [[r.id, r.what, r.check.startswith('MANUAL:')] for r in _engine_read(goalrun.load, path)]
+
+
+def read_reqs(path):
+    return _engine_read(goalrun.read_requirements, path)
 
 
 def _req_id(line):
     return line.partition(':')[0].strip()
-
-
-def read_lines(path):
-    ids, seen = [], set()
-    try:
-        lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
-    except FileNotFoundError:
-        return ids
-    for raw in lines:
-        line = raw.strip()
-        if not line or line.startswith('#'):
-            continue
-        rid = _req_id(line)
-        if rid and rid not in seen:
-            seen.add(rid)
-            ids.append(rid)
-    return ids
 
 
 def _commit(root):
@@ -196,7 +203,7 @@ def record(view, result, root, safe=None):
     subset_verify = (bool(result['verify_scope']) if 'verify_scope' in result
                      else has_flag('--verify') and not result.get('whole_ledger_verified'))
     ledger = read_ledger(os.path.join(paths['goalrun_dir'], 'ledger.tsv'))
-    reqs = read_lines(os.path.join(paths['goalrun_dir'], 'reqs.txt'))
+    reqs = read_reqs(os.path.join(paths['goalrun_dir'], 'reqs.txt'))
     cases = read_cases(paths['testcases'])
     manual_reqs = {r.casefold() for row_entry in ledger if len(row_entry) > 2 and row_entry[2]
                    for r in _reqs_of(row_entry[0], row_entry[1], reqs)}
@@ -249,12 +256,13 @@ def _evidence(run, tcs, kinds_of, capture=None):
     return out
 
 
-def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, rel_base=None,
-          current_fingerprint=None, last_evidence=None):
+def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, rel_base=None, run_state=None):
+    """run_state is what `inspect` reports (run_cli.evidence_view): with it, the verdict honours the
+    same evidence and proof staleness, so the page can never say DONE while inspect says stale."""
     if run_dir is not None and files is None:
         files = Store(run_dir).reports(run_dir, safe)
         with files.lock():
-            return build(runs, evidence, only, run_dir, safe, files, rel_base, current_fingerprint, last_evidence)
+            return build(runs, evidence, only, run_dir, safe, files, rel_base, run_state)
     captures = {}
     def capture(n, rel):
         key = n, rel
@@ -356,8 +364,10 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
         blockers.append('subset')
     if last.get('exit_code', 0) != 0:
         blockers.append('exit_nonzero')
-    if current_fingerprint is not None and (not last.get('fingerprint') or last.get('fingerprint') != current_fingerprint):
+    state_of = run_state or {}
+    if state_of.get('evidence_stale'):
         blockers.append('stale')
+    last_evidence = state_of.get('last_evidence')
     if last_evidence is not None:
         recorded_id, latest_id = last.get('evidence_id'), last_evidence.get('id')
         if recorded_id and latest_id:
@@ -368,6 +378,8 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
             blockers.append('history_gap')
     if not rows:
         blockers.append('empty')
+    reasons = state_of.get('proof_stale_because') or (['missing'] if state_of.get('proof_stale') else [])
+    blockers += ['proof_' + reason for reason in reasons]
     done = (not blockers
             and all(r['now']['status'] == 'PASS' and r['now']['verify'] in ('VER', 'MAN') for r in rows)
             and (not evidence or not cur.get('missing')))
@@ -502,20 +514,22 @@ def evidence_lines(model):
 
 
 def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=False, only=None,
-            current_fingerprint=None):
-    """`report` / `evidence` for one run. Returns the exit code."""
+            run_state=None):
+    """`report` / `evidence` for one run. Returns the exit code. The CLI passes run_state, the
+    run's `inspect` view; without it only the history gap is checked."""
     if not re.fullmatch(r'[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*', lang or ''):
         raise ValueError(f'--lang takes a language tag such as en, vi or pt-BR, not {lang!r}')
     if out is not None and not out.strip():
         raise ValueError('--out takes a file path or -')
-    view = store.inspect(run_id)
+    view = run_state or store.inspect(run_id)
+    if run_state is None:
+        run_state = {'last_evidence': view['checkpoint'].get('last_evidence')}
     files = store.reports(view['paths']['run_dir'])
-    last_evidence = view['checkpoint'].get('last_evidence')
     with files.lock():
-        return _command(files, run_id, action, fmt, lang, out, evidence, only, current_fingerprint, last_evidence)
+        return _command(files, run_id, action, fmt, lang, out, evidence, only, run_state)
 
 
-def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fingerprint=None, last_evidence=None):
+def _command(files, run_id, action, fmt, lang, out, evidence, only, run_state=None):
     run_dir = files.run_dir
     runs = files.history()
     if not runs:
@@ -525,7 +539,7 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fing
     rel_base = os.path.realpath(os.path.dirname(os.path.abspath(target))) if target and target != '-' else run_dir
     model = build(runs, evidence=evidence or action == 'evidence', only=only,
                   run_dir=run_dir, files=files, rel_base=rel_base,
-                  current_fingerprint=current_fingerprint, last_evidence=last_evidence)
+                  run_state=run_state)
     if action == 'evidence':
         lines, missing = evidence_lines(model)
         print('row\ttest case\tkind\tstate\tfile')
@@ -537,7 +551,7 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fing
         if gap:
             sys.stderr.write(f'latest command for {run_id} was not recorded in history — rerun checks\n')
         if stale:
-            sys.stderr.write(f'workspace or test cases changed after the latest run for {run_id} — rerun checks\n')
+            sys.stderr.write(f'workspace, inputs or owner changed after the latest run for {run_id} — rerun checks\n')
         return 1 if (missing or gap or stale) else 0
     labels, untranslated, cache = translate(model, lang, run_dir, files=files)
     if untranslated:
@@ -557,5 +571,5 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fing
     if gap:
         sys.stderr.write(f'latest command for {run_id} was not recorded in history — rerun checks\n')
     if stale:
-        sys.stderr.write(f'workspace or test cases changed after the latest run for {run_id} — rerun checks\n')
+        sys.stderr.write(f'workspace, inputs or owner changed after the latest run for {run_id} — rerun checks\n')
     return 1 if (missing or gap or stale) else 0

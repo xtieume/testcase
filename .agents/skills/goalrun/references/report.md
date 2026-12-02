@@ -5,7 +5,10 @@ Every named command (`--run ID ...`) is recorded as the next numbered run, R1, R
 lists, the evidence kinds they declare, and the files the checks left behind. `report` draws a
 page from that history; `evidence` lists what each test case has and lacks. Both are read-only
 toward the work and the ledger and need no token; report writes only its own page and translation
-cache into the run directory (or the requested output path). No model writes the page: it is a fixed template
+cache into the run directory (or the requested output path). `--out` inside the workspace must be a
+non-reserved file directly in the run directory (`chosen.html`); any other workspace path, even
+through a symlink, is refused with exit 2, so publishing a page never changes the proven tree.
+Elsewhere any path works, and `-` writes to stdout. No model writes the page: it is a fixed template
 (`assets/report.html`) filled with data.
 
 ## Rules
@@ -19,7 +22,8 @@ cache into the run directory (or the requested output path). No model writes the
   run just to report on it.
 - **VER is the last `--verify` the row passed** while measuring what it measures now. A row whose
   status or fingerprinted inputs changed since shows no VER until it is verified again.
-  The page is not the proof: done still needs a current whole-ledger `--verify` (`inspect` → `proof_stale`).
+  DONE also needs what `inspect` calls a current proof: every `proof_stale_because` reason (another
+  owner took over, a later failure, changed inputs) is a blocker on the page.
 - **Subsets never say DONE.** `--only` scopes rows, counts and evidence to the named IDs;
   unknown IDs and empty selections are errors. A filtered report, or a latest run measured with `--only` or subset `--verify ID`, says
   NOT DONE even when every selected row passes. Unverified automated passes also block DONE.
@@ -33,7 +37,7 @@ cache into the run directory (or the requested output path). No model writes the
 python3 "$GOALRUN" report "$RUN"                          # English page: .testcases/runs/$RUN/report.html
 python3 "$GOALRUN" report "$RUN" --format md               # Markdown to stdout
 python3 "$GOALRUN" report "$RUN" --lang vi                 # report.vi.html
-python3 "$GOALRUN" report "$RUN" --out path/report.html    # any file; --out - for stdout
+python3 "$GOALRUN" report "$RUN" --out /tmp/report.html   # run directory or outside the workspace; - for stdout
 python3 "$GOALRUN" report "$RUN" --only A,B                # these rows only
 python3 "$GOALRUN" report "$RUN" --evidence                # with evidence; exit 1 when any is missing
 python3 "$GOALRUN" evidence "$RUN" [--only A,B]            # one line per declared file; exit 1 when any is missing

@@ -1137,6 +1137,71 @@ global.innerWidth=1200;global.innerHeight=800;
         self.assertIn('language', out.stderr)
         self.assertFalse((self.root / '.testcases/x.json').exists())
 
+    def verified_cart(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'REQ-CART\tCart keeps items after reload\t'
+            'python3 -c "assert open(\'feature.txt\').read() == \'old\\n\'"\t-\t'
+            'feature.txt :: old :: broken\n')
+        self.cli('--run', 'shop', '--token', self.token, '--verify')
+        self.assertIn('**DONE**', self.cli('report', 'shop', '--format', 'md').stdout)
+
+    def test_ownership_takeover_blocks_done_like_inspect(self):
+        self.verified_cart()
+        self.cli('release', 'shop', '--token', self.token, '--note', 'handoff')
+        self.cli('resume', 'shop', '--owner', 'other')
+        inspect = json.loads(self.cli('inspect', 'shop').stdout)
+        self.assertTrue(inspect['proof_stale'])
+        self.assertIn('ownership', inspect['proof_stale_because'])
+        page = self.cli('report', 'shop', '--format', 'md')
+        self.assertIn('**NOT DONE**', page.stdout)
+        self.assertIn('another owner', page.stdout)
+        vi = self.cli('report', 'shop', '--format', 'md', '--lang', 'vi')
+        self.assertIn('CHƯA XONG', vi.stdout)
+        self.assertIn('chủ khác', vi.stdout)
+        html = self.cli('report', 'shop', '--out', '-').stdout
+        self.assertIn('"proof_ownership"', html)
+        self.assertIn('proof_ownership:', (Path(SCRIPT).parent.parent / 'assets/report.html').read_text())
+        ev = self.cli('evidence', 'shop', code=1)
+        self.assertIn('rerun checks', ev.stderr)
+
+    def test_report_out_stays_out_of_the_workspace_outside_its_run_directory(self):
+        self.run_checks(1)
+        inside = self.root / 'docs/report.html'
+        inside.parent.mkdir()
+        out = self.cli('report', 'shop', '--out', str(inside), code=2)
+        self.assertIn('workspace', out.stderr)
+        self.assertFalse(inside.exists())
+        tracked = self.root / 'feature.txt'
+        self.cli('report', 'shop', '--out', str(tracked), code=2)
+        self.assertEqual(tracked.read_text(), 'old\n')
+        self.cli('report', 'shop', '--out', str(self.folder().parent / 'other.html'), code=2)
+        with tempfile.TemporaryDirectory() as outside:
+            link = Path(outside) / 'ws'
+            link.symlink_to(self.root)
+            self.cli('report', 'shop', '--out', str(link / 'docs/via-link.html'), code=2)
+            self.assertFalse((self.root / 'docs/via-link.html').exists())
+            target = Path(outside) / 'report.html'
+            self.cli('report', 'shop', '--out', str(target))
+            self.assertTrue(target.exists())
+        self.cli('report', 'shop', '--out', str(self.folder() / 'chosen.html'))
+        self.assertTrue((self.folder() / 'chosen.html').exists())
+        self.assertIn('<html', self.cli('report', 'shop', '--out', '-').stdout)
+
+    def test_duplicate_live_case_ids_are_rejected(self):
+        import report
+        path = self.folder() / 'testcase/testcases.md'
+        path.write_text(CASES + '| TC-CART-001 | REQ-CART | Positive | again | none | x | y | z | P1 | Y | VID |\n')
+        with self.assertRaisesRegex(ValueError, 'TC-CART-001'):
+            report.read_cases(path)
+
+    def test_auxiliary_id_req_table_does_not_overwrite_case_evidence(self):
+        import report
+        path = self.folder() / 'testcase/testcases.md'
+        path.write_text(CASES + '\n## Coverage\n\n| ID | Req |\n|---|---|\n| TC-CART-002 | REQ-CART |\n')
+        cases = report.read_cases(path)
+        self.assertEqual(cases['TC-CART-002']['evidence'], ['IMG', 'VID'])
+
     # --- evidence command --------------------------------------------------------------
     def test_evidence_lists_have_and_missing_and_exits_one_when_anything_is_missing(self):
         self.ledger(cart='echo x > "$GOALRUN_ARTIFACTS/TC-CART-001.png"', price='true')

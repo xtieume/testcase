@@ -336,19 +336,36 @@ class ReportFiles:
     RESERVED_DIRS = frozenset({'goalrun', 'docs-review', 'testcase', 'artifacts', 'evidence'})
 
     def publish(self, path, text, external=False):
+        """Report is read-only toward the workspace: inside it, a page may only be a
+        non-reserved file directly in this run directory. Both the spelled and the resolved
+        parent are checked, by file identity, so symlinks and case-insensitive spellings
+        cannot reach a tracked file, another run or store state."""
         full = os.path.abspath(os.fspath(path))
-        resolved = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
-        for candidate in (full, resolved):
-            try:
-                in_runs = os.path.commonpath((self.store.runs, candidate)) == self.store.runs
-            except ValueError:
-                in_runs = False
-            if in_runs:
-                name = os.path.basename(candidate)
-                if os.path.dirname(candidate) != self.run_dir or name in self.RESERVED_FILES or \
-                        name in self.RESERVED_DIRS or (name.startswith('translations.') and name.endswith('.json')):
-                    raise RunError(f'refusing to overwrite run store state: {path}')
+        name = os.path.basename(full).casefold()
+        reserved = name in {n.casefold() for n in self.RESERVED_FILES | self.RESERVED_DIRS} or \
+            (name.startswith('translations.') and name.endswith('.json'))
+        for parent in (os.path.dirname(full), os.path.realpath(os.path.dirname(full))):
+            if self._within(parent, self.store.root) and (reserved or not self._same(parent, self.run_dir)):
+                raise RunError(f'refusing to write a report into the workspace or over run store state: {path} '
+                               f'— use the run directory, a path outside the workspace, or -')
         self.store.atomic_text(path, text, external=external, mode=0o644)
+
+    @staticmethod
+    def _same(a, b):
+        try:
+            return os.path.samefile(a, b)
+        except OSError:
+            return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+    @classmethod
+    def _within(cls, path, root):
+        while True:
+            if cls._same(path, root):
+                return True
+            parent = os.path.dirname(path)
+            if parent == path:
+                return False
+            path = parent
 
     @staticmethod
     def _validate_history_entry(entry, line_no):

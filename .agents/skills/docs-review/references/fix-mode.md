@@ -88,6 +88,13 @@ stage only the documents you edited — never the review report, which is a work
    before it can be made. This section is the deliverable of fix mode as much as the edits are.
 5. Re-run `scripts/check_report.py` on the report.
 
+## When fixes keep surfacing new gaps
+
+If re-checking fixes keeps producing new `Contradict`, `Conflict`, or `Stale` rows — or pass
+3+ is still patching the same area — **stop editing**. Group the recurring gaps by root cause
+(duplicated claims across docs, ambiguous spec, missing single source of truth) and ask the
+user before editing again.
+
 ## Reporting
 
 Lead with the counts: rows fixed, rows proposed, rows left. Then the two sections above, then

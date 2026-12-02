@@ -237,6 +237,59 @@ Searched the tree for: first, second, third — nothing outside the set.
                                      "| 1 | merged | 4 | 1 | 0 | 0 |\n| 2 | rebuilt | | | | |\n"
                                      "| 1 | merged | 3 | 2 | 0 | 0 |\n| 2 | merged | 0 | 0 | 0 | 0 |"))
     assert problems == [], problems
+    # five material rounds without a rebuilt/escalated stop fails both at end of log and on round 6
+    five_material = "\n".join(f"| {i} | merged | 0 | 1 | 0 | 0 |" for i in range(1, 6))
+    fires(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |", five_material),
+          "shared root cause", "five material rounds ending without escalation")
+    fires(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |", five_material + "\n| 6 | merged | 0 | 0 | 0 | 0 |"),
+          "shared root cause", "round 6 after five material rounds without escalation")
+    # ending on escalated requires an ESCALATED/INCOMPLETE first line, and never masks a mass flip
+    paused_escalated = report.replace("| 1 | merged | 0 | 0 | 0 | 0 |",
+                                      five_material + "\n| 5 | escalated | | | | |")
+    fires(paused_escalated,
+          "ESCALATED", "paused escalated report without first-line banner")
+    problems, _ = run("ESCALATED — stopped after round 5: shared root cause.\n\n" + paused_escalated)
+    assert problems == [], problems
+    mass_flip_escalated = (
+        "ESCALATED — stopped after round 5: shared root cause.\n\n"
+        + report.replace("| 1 | merged | 0 | 0 | 0 | 0 |",
+                         "\n".join(f"| {i} | merged | 0 | 1 | 0 | 0 |" for i in range(1, 5))
+                         + "\n| 5 | merged | 0 | 10 | 0 | 0 |\n| 5 | escalated | | | | |")
+    )
+    fires(mass_flip_escalated,
+          "a flip is a new claim", "escalated row must not mask a >5 verdict flip")
+    # resumed after escalated and converged: no banner needed, and escalated does not reset new-row streak
+    escalated_log = (
+        five_material
+        + "\n| 5 | escalated | | | | |\n| 6 | merged | 0 | 1 | 0 | 0 |\n| 7 | merged | 0 | 0 | 0 | 0 |"
+    )
+    problems, _ = run(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |", escalated_log))
+    assert problems == [], problems
+    fires(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |",
+                         "| 1 | merged | 4 | 1 | 0 | 0 |\n| 1 | escalated | | | | |\n| 2 | merged | 3 | 2 | 0 | 0 |"),
+          "discovering the checklist", "escalated must not reset new-row streak")
+    # separate shard Round log sections are tracked independently, and a capped shard's round 2
+    # (>5 verdict changes) is not rejected when followed by the cross-shard round log
+    sharded_logs = (
+        "| 1 | merged | 0 | 1 | 0 | 0 |\n| 2 | merged | 0 | 6 | 0 | 0 |\n\n"
+        "## Round log\n\n| Round | Status | New rows | Verdict changes | Citations rejected | Nits |\n"
+        "| ----- | ------ | -------- | --------------- | ------------------ | ---- |\n"
+        "| 1 | merged | 0 | 1 | 0 | 0 |\n| 2 | merged | 0 | 1 | 0 | 0 |\n\n"
+        "## Round log\n\n| Round | Status | New rows | Verdict changes | Citations rejected | Nits |\n"
+        "| ----- | ------ | -------- | --------------- | ------------------ | ---- |\n"
+        "| 1 | merged | 0 | 1 | 0 | 0 |\n| 2 | merged | 0 | 0 | 0 | 0 |"
+    )
+    problems, _ = run(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |", sharded_logs))
+    assert problems == [], problems
+    # a standalone unconverged shard log capped at 2 rounds is exempt; a regular report is not
+    unconverged_shard = (
+        report.replace("## Round log", "## Coverage\n\n| Doc ID | Read | What was read |\n"
+                       "| ------ | ---- | ------------- |\n| D1 | full | all |\n\n## Round log — Shard A")
+              .replace("| 1 | merged | 0 | 0 | 0 | 0 |",
+                       "| 1 | merged | 0 | 2 | 0 | 0 |\n| 2 | unconverged | 0 | 6 | 0 | 0 |")
+    )
+    problems, _ = run(unconverged_shard)
+    assert problems == [], problems
     fires(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |",
                          "| 1 | merged | 0 | 15 | 0 | 0 |"),
           "a flip is a new claim", "mass flip as the last round")
@@ -310,16 +363,25 @@ SEARCHED = re.compile(r"searched:\s*(.+?)\s+in\s+(\S.*)$", re.I)
 
 
 def lint_round_log(path, text):
-    """Read the round log the way step 4 says to: the columns are the stop rule.
+    """Read each round log the way step 4 says to: the columns are the stop rule.
 
     `New rows` staying at or above `Verdict changes` for two rounds means the loop is finding
-    the checklist, not refining an audit — the set or the decomposition is wrong, and only a
-    `rebuilt` round answers that. A last round that changed more than five verdicts is itself
-    unreviewed: a flip is a new claim, and the round after it is what checks it."""
-    problems, header, rounds, in_log = [], None, [], False
+    the checklist, not refining an audit — only a `rebuilt` round resets that detector. Five
+    consecutive material rounds without a `rebuilt` or `escalated` stop (whether the log ends
+    there or continues to round 6+) means the loop is patching symptoms instead of diagnosing a
+    shared root cause. Each `## Round log` section is checked independently so shard logs do not
+    combine. A last round (on the report's final/cross-shard log) that changed more than five
+    verdicts is itself unreviewed."""
+    problems, logs, header, current, in_log = [], [], None, None, False
     for line in text.splitlines():
         if line.startswith("#"):
-            in_log, header = "round log" in line.lower(), None
+            in_log = "round log" in line.lower()
+            header = None
+            if in_log:
+                current = []
+                logs.append((line, current))
+            else:
+                current = None
             continue
         if not in_log or not line.strip().startswith("|") or set(line.strip()) <= set("|- :"):
             continue
@@ -329,7 +391,7 @@ def lint_round_log(path, text):
             continue
         row = dict(zip(header, cells))
         if row.get("round", "").strip():
-            rounds.append(row)
+            current.append(row)
 
     def num(row, key):
         try:
@@ -337,22 +399,64 @@ def lint_round_log(path, text):
         except ValueError:
             return 0
 
-    streak = 0
-    for row in rounds:
-        if "rebuilt" in row.get("status", "").lower():
-            streak = 0
-            continue
-        new, changed = num(row, "new rows"), num(row, "verdict changes")
-        streak = streak + 1 if new and new >= changed else 0
-        if streak == 2:
-            problems.append(f"{path}: round {row['round']} is the second running where `New rows` "
-                            f"({new}) is at least `Verdict changes` ({changed}) — the loop is "
-                            f"discovering the checklist, not refining it. Stop, redo steps 1–2, "
-                            f"log the round as `rebuilt`, restart at round 1")
-    if rounds and num(rounds[-1], "verdict changes") > 5:
-        problems.append(f"{path}: the last round changed {num(rounds[-1], 'verdict changes')} "
-                        f"verdicts and nothing reviewed them — a flip is a new claim; run the "
-                        f"round after")
+    def is_shard_heading(h):
+        hl = h.lower()
+        return "shard" in hl and "cross-shard" not in hl and "cross shard" not in hl
+
+    for _, rounds in logs:
+        streak = 0
+        material_streak = 0
+        for row in rounds:
+            status = row.get("status", "").lower()
+            if "rebuilt" in status:
+                streak = 0
+                material_streak = 0
+                continue
+            if "escalated" in status:
+                material_streak = 0
+                continue
+            if material_streak >= 5:
+                problems.append(f"{path}: round {row['round']} ran after 5 material rounds without "
+                                f"a `rebuilt` or `escalated` stop — stop patching row by row, "
+                                f"diagnose the shared root cause, and ask the user")
+                material_streak = 0
+            new, changed, rejected = num(row, "new rows"), num(row, "verdict changes"), num(row, "citations rejected")
+            streak = streak + 1 if new and new >= changed else 0
+            material_streak = material_streak + 1 if (new + changed + rejected) > 0 else 0
+            if streak == 2:
+                problems.append(f"{path}: round {row['round']} is the second running where `New rows` "
+                                f"({new}) is at least `Verdict changes` ({changed}) — the loop is "
+                                f"discovering the checklist, not refining it. Stop, redo steps 1–2, "
+                                f"log the round as `rebuilt`, restart at round 1")
+        if material_streak >= 5:
+            problems.append(f"{path}: round {rounds[-1]['round']} ended 5 material rounds without "
+                            f"a `rebuilt` or `escalated` stop — stop patching row by row, "
+                            f"diagnose the shared root cause, and ask the user")
+
+    non_empty = [(h, r) for h, r in logs if r]
+    if non_empty:
+        if any("escalated" in r[-1].get("status", "").lower() for _, r in non_empty):
+            first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+            if not re.search(r"\b(escalated|incomplete)\b", first_line, re.I):
+                problems.append(f"{path}: round log ends on `escalated` without an `ESCALATED` or "
+                                f"`INCOMPLETE` first line — name why the loop stopped so a paused "
+                                f"audit cannot read like a finished one")
+        cross = [(h, r) for h, r in non_empty if not is_shard_heading(h)]
+        final_heading, final_rounds = cross[-1] if cross else non_empty[-1]
+        review_rows = [
+            row for row in final_rounds
+            if not any(k in row.get("status", "").lower() for k in ("rebuilt", "escalated"))
+        ]
+        if review_rows:
+            last_review = review_rows[-1]
+            is_unconverged_shard = (
+                is_shard_heading(final_heading)
+                and "unconverged" in last_review.get("status", "").lower()
+            )
+            if not is_unconverged_shard and num(last_review, "verdict changes") > 5:
+                problems.append(f"{path}: the last review round changed {num(last_review, 'verdict changes')} "
+                                f"verdicts and nothing reviewed them — a flip is a new claim; run the "
+                                f"round after")
     return problems
 
 

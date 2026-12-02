@@ -387,8 +387,8 @@ class ReportFiles:
             raise ValueError(f'line {line_no}: artifacts must map test case IDs to path lists')
         if 'at' in entry and entry['at'] is not None and (
                 isinstance(entry['at'], bool) or not isinstance(entry['at'], (int, float)) or
-                not math.isfinite(entry['at'])):
-            raise ValueError(f'line {line_no}: at must be a finite number')
+                not math.isfinite(entry['at']) or not (0 <= entry['at'] <= 253402300799)):
+            raise ValueError(f'line {line_no}: at must be a valid timestamp')
         for key in ('goal', 'commit', 'mode', 'evidence_id'):
             if key in entry and entry[key] is not None and not isinstance(entry[key], str):
                 raise ValueError(f'line {line_no}: {key} must be a string')

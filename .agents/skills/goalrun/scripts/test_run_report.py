@@ -301,6 +301,7 @@ global.innerWidth=1200;global.innerHeight=800;
                     '{"n": 1, "rows": {"REQ-CART": {"x": 1}}, "ledger": [["REQ-CART", "a"]]}\n',
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "cases": {"TC-1": "bad"}}\n',
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "at": "not-a-number"}\n',
+                    '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "at": 1e300}\n',
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "goal": ["bad"]}\n',
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "subset": "yes"}\n',
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "exit_code": "0"}\n',
@@ -332,6 +333,17 @@ global.innerWidth=1200;global.innerHeight=800;
         self.run_checks(1)
         out = self.cli('report', 'shop', '--lang', 'vi-VN', '--format', 'md')
         self.assertIn('# Báo cáo: shop', out.stdout)
+
+    def test_multi_req_case_attaches_to_each_matching_row(self):
+        import report
+        run = {'n': 1, 'ledger': [['REQ-A', 'A'], ['REQ-B', 'B']], 'reqs': ['REQ-A', 'REQ-B'],
+               'rows': {'REQ-A': 'PASS', 'REQ-B': 'PASS'},
+               'cases': {'TC-SHARED': {'req': 'REQ-A, REQ-B', 'evidence': ['IMG']}},
+               'artifacts': {}}
+        model = report.build([run], evidence=True)
+        for row in model['rows']:
+            self.assertEqual((row['tc'], row['need'], row['have']), (1, 1, 0))
+        self.assertEqual(model['evidence_result']['missing'], 2)
 
     def test_empty_out_argument_is_rejected(self):
         self.run_checks(1)

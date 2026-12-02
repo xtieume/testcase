@@ -118,7 +118,7 @@ tests one implementation, not one requirement.
 
 Step 7's test writes the files to `$GOALRUN_ARTIFACTS/<ID>/` unless the user asked for another way. Outside a named run, when `$GOALRUN_ARTIFACTS` is unset, use `$TESTCASE_DIR/artifacts/<ID>/` and say that evidence is managed by goalrun only inside a named run.
 
-Goalrun's `report --evidence` and `evidence` commands check the files (`../goalrun/references/report.md`). Only `report` takes `--format`, `--lang`, `--out` and `--evidence`; both take `--only`, and other lifecycle actions reject those flags.
+Goalrun's `report --evidence` and `evidence` commands check the files (`../goalrun/references/report.md`) for test cases traced to ledger rows (comma-separated `Req` IDs match each listed row; untraced `REG` cases are not row-bound). Only `report` takes `--format`, `--lang`, `--out` and `--evidence`; both take `--only`, and other lifecycle actions reject those flags.
 
 **Output language** — match the requirement input (Japanese spec → Japanese cases) unless asked otherwise.
 

@@ -215,6 +215,10 @@ def kind_matches(kind, rel):
     return ext in KIND_EXT.get(kind, {kind.lower()})
 
 
+def _case_reqs(req_cell):
+    return {part.strip().casefold() for part in re.split(r'[,;/+]', req_cell or '') if part.strip()}
+
+
 def _reqs_of(row_id, what, reqs):
     ids = [_req_id(r) for r in reqs if _req_id(r)]
     found = [r for r in ids if re.search(rf'(?<![\w.-]){re.escape(r)}(?![\w.-])',
@@ -288,7 +292,7 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
         run = runs[run_index]
         reqs = {r.casefold() for r in _reqs_of(row_id, what, run.get('reqs') or [])}
         cases = run.get('cases') or {}
-        tcs = sorted(tc for tc, c in cases.items() if c.get('req', '').casefold() in reqs)
+        tcs = sorted(tc for tc, c in cases.items() if _case_reqs(c.get('req', '')) & reqs)
         kinds = {tc: cases[tc].get('evidence', []) for tc in tcs}
         st = dict(states[run_index].get(row_id, {'status': '—', 'verify': ''}))
         if st['status'] == 'PASS' and not st['verify']:
@@ -415,7 +419,12 @@ def translate(model, lang, run_dir, safe=None, files=None):
 
 # --- output -----------------------------------------------------------------------------------
 def _time(ts):
-    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ts)) if ts else ''
+    if not ts:
+        return ''
+    try:
+        return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ts))
+    except (OverflowError, OSError, ValueError):
+        return ''
 
 
 def render_html(model, labels, lang, run_id):

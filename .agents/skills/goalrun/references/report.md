@@ -51,7 +51,9 @@ lists what needs attention, and lists every row with a filter and a search box.
   file extension: `PDF`, `CSV`, `HAR`…; `—` for none). `IMG` is png/jpg/jpeg/gif/webp/svg/avif,
   `VID` mp4/webm/mov/mkv, `LOG` log/txt/out, `API` http/har/json, `FILE` any file.
 - **Off unless asked.** The report shows evidence only when the user asks for evidence as an
-  output (`--evidence`). Declare the column anyway when writing the test cases.
+  output (`--evidence`). Declare the column anyway when writing the test cases. Evidence checks
+  attach test cases whose `Req` column names a requirement covered by a ledger row (comma-separated
+  IDs match each listed row; untraced `REG` cases stay outside row-level evidence).
 - **Where it goes.** Every named command exports `GOALRUN_ARTIFACTS` to its checks. A test writes
   `$GOALRUN_ARTIFACTS/<TC-ID>/<anything>` or `$GOALRUN_ARTIFACTS/<TC-ID>.<ext>`. When the command
   ends, the folder is filed as `artifacts/R<n>/`. How the files are captured is the user's call;

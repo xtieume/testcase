@@ -312,7 +312,7 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
         if st['status'] == 'PASS' and not st['verify']:
             st['verify'] = 'MAN' if manual else 'UNV'
         if st['status'] == 'WAIT' or manual:
-            st['verify'] = st['verify'] if st['verify'] in ('VER',) else 'MAN'
+            st['verify'] = 'MAN'  # signed by a person, never proven by a planted break
         ev = _evidence(run, tcs, kinds, capture if files is not None and validate_files else None)
         return {'status': st['status'], 'verify': st['verify'], 'tcs': tcs, 'ev': ev,
                 'have': sum(1 for e in ev if e['file']), 'need': len(ev)}
@@ -465,7 +465,8 @@ def render_html(model, labels, lang, run_id):
     return page.replace('__LANG__', lang).replace('/*__REPORT_DATA__*/null', payload)
 
 
-def render_md(model, labels, run_id):
+def render_md(model, labels, run_id, base=None):
+    """base: the directory evidence paths are relative to when the Markdown has no file of its own."""
     L = labels
     out = [f"# {L['title']}: {run_id}", '',
            f"**{L['done'] if model['done'] else L['not_done']}** · R{model['n']}"
@@ -493,7 +494,9 @@ def render_md(model, labels, run_id):
         cells = [md_cell(r['id'])] + ([(r['prev'] or {}).get('status', '—')] if model['prev_n'] else [])
         cells += [r['now']['status'], r['now']['verify'] or '—', str(r['tc'])]
         if model['evidence']:
-            cells.append(f"{r['have']}/{r['need']}" + (f" {L['missing']} {r['need'] - r['have']}" if r['have'] < r['need'] else ''))
+            found = [os.path.join(base, e['file']) if base else e['file'] for e in r.get('ev_now') or [] if e['file']]
+            cells.append(f"{r['have']}/{r['need']}" + (f" {L['missing']} {r['need'] - r['have']}" if r['have'] < r['need'] else '')
+                         + ''.join(f' [{md_cell(e)}](<{md_cell(e)}>)' for e in dict.fromkeys(found)))
         cells.append(md_cell(r['what']))
         out.append('| ' + ' | '.join(cells) + ' |')
     for r in model.get('removed') or []:
@@ -521,6 +524,9 @@ def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=Fal
         raise ValueError(f'--lang takes a language tag such as en, vi or pt-BR, not {lang!r}')
     if out is not None and not out.strip():
         raise ValueError('--out takes a file path or -')
+    if evidence and fmt == 'html' and out == '-':
+        raise ValueError('an evidence page links its captures relative to where it is saved: '
+                         'give --out a file path, or use --format md')
     view = run_state or store.inspect(run_id)
     if run_state is None:
         run_state = {'last_evidence': view['checkpoint'].get('last_evidence')}
@@ -557,7 +563,8 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, run_state=No
     if untranslated:
         sys.stderr.write(f'{untranslated} untranslated string(s) shown in English: fill them in {cache}, '
                          f'then run report again\n')
-    text = render_md(model, labels, run_id) if fmt == 'md' else render_html(model, labels, lang, run_id)
+    text = (render_md(model, labels, run_id, base=None if target and target != '-' else run_dir)
+            if fmt == 'md' else render_html(model, labels, lang, run_id))
     if target and target != '-':
         files.publish(target, text, external=out is not None)
         print(target)

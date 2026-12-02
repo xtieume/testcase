@@ -298,7 +298,10 @@ def requirement_coverage(headers, rows, req_ids):
     requirement nothing traces to is the gap a second pass over the table cannot see.
     """
     i_req = col(headers, "req", "requirement")
-    counts = Counter(norm(get(r, i_req)) for r in live_rows(headers, rows))
+    # one case may trace to several requirements (`R1, R2`), split as goalrun's report splits them
+    cells = [[p.strip() for p in re.split(r"[,;/+]", get(r, i_req)) if p.strip()]
+             for r in live_rows(headers, rows)]
+    counts = Counter(norm(p) for parts in cells for p in parts)
     listed = {norm(r) for r in req_ids}
 
     problems, out = [], ["## Requirement Coverage", ""]
@@ -308,7 +311,7 @@ def requirement_coverage(headers, rows, req_ids):
         if not n:
             problems.append(f"requirement {rid}: no test case traces to it")
 
-    originals = {norm(get(r, i_req)): get(r, i_req) for r in live_rows(headers, rows) if get(r, i_req)}
+    originals = {norm(p): p for parts in cells for p in parts}
     for key in sorted(k for k in counts if k and k != "reg" and k not in listed):
         problems.append(f"Req {originals[key]!r} is not in the requirement list — typo, or the list is stale")
 
@@ -515,6 +518,9 @@ def selfcheck():
     joined = "\n".join(req_problems)
     assert "requirement R6: no test case traces to it" in joined, joined
     assert "Req 'R5' is not in the requirement list" not in joined, joined  # obsolete row
+    shared = [["TC-X", "R3, R6", "P1"]]
+    req_problems, _ = requirement_coverage(["ID", "Req", "Priority"], shared, ["R3", "R6"])
+    assert req_problems == [], req_problems
     req_problems, _ = requirement_coverage(r_head, r_rows, ["R3"])
     assert "Req 'R4' is not in the requirement list" in "\n".join(req_problems), req_problems
 

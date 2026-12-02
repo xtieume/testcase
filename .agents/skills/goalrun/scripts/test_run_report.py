@@ -203,7 +203,9 @@ global.innerWidth=1200;global.innerHeight=800;
                 runs = [dict(base, n=1, rows={'A': status}),
                         dict(base, n=2, rows={'A': 'VERIFIED'}, exit_code=0)]
                 model = report.build(runs)
-                self.assertEqual(model['rows'][0]['now'], {'status': 'PASS', 'verify': 'VER'})
+                # a manual row is signed, never proven by a break: MAN, not VER
+                self.assertEqual(model['rows'][0]['now'],
+                                 {'status': 'PASS', 'verify': 'MAN' if status == 'WAIT' else 'VER'})
                 self.assertTrue(model['done'])
 
     def test_pruned_history_keeps_counts_but_retained_runs_check_disk(self):
@@ -354,6 +356,10 @@ global.innerWidth=1200;global.innerHeight=800;
         self.assertIn('1/1 present, 0 missing', ev.stdout)
         rep = self.cli('report', 'shop', '--format', 'md', '--evidence', code=0)
         self.assertIn('**DONE**', rep.stdout)
+        self.assertIn('| REQ-MANUAL | — | PASS | MAN |', rep.stdout)
+        self.assertIn(f"[{self.folder() / 'artifacts/R2/TC-MAN-001/proof.png'}]", rep.stdout)
+        page = self.cli('report', 'shop', '--evidence', '--out', '-', code=2)
+        self.assertIn('--out a file path', page.stderr)
 
     def test_archived_orphan_directories_are_pruned_by_retention(self):
         self.run_checks(1)

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
 from urllib.parse import quote
 import uuid
@@ -434,8 +435,8 @@ class ReportFiles:
                         os.rename(orphan, archived)
             return current
 
-    def _scan_artifacts(self, root_dir, seen=None):
-        """Validate every directory/file under root_dir (rejecting symlinks) and return (rel_paths, tc_map)."""
+    def _scan_artifacts(self, root_dir, seen=None, allowed_tcs=None):
+        """Validate every directory/file under root_dir (rejecting symlinks and non-regular files)."""
         rels, artifacts = [], {}
         if not os.path.isdir(root_dir):
             return rels, artifacts
@@ -444,16 +445,20 @@ class ReportFiles:
                 self.path(os.path.relpath(os.path.join(base, name), self.run_dir))
             for name in sorted(names):
                 full = self.path(os.path.relpath(os.path.join(base, name), self.run_dir))
+                if not stat.S_ISREG(os.lstat(full).st_mode):
+                    raise RunError(f'artifact is not a regular file: {full}')
                 rel = os.path.relpath(full, root_dir).replace(os.sep, '/')
                 if seen is not None and rel in seen:
                     continue
-                rels.append(rel)
                 first = rel.split('/')[0]
                 tc = first if '/' in rel else first.split('.')[0]
+                if allowed_tcs is not None and tc not in allowed_tcs:
+                    continue
+                rels.append(rel)
                 artifacts.setdefault(tc, []).append(rel)
         return rels, artifacts
 
-    def record(self, entry, keep=2):
+    def record(self, entry, keep=2, manual_tcs=None):
         with self.lock():
             history = self.history()
             n = len(history) + 1
@@ -463,7 +468,8 @@ class ReportFiles:
             if os.path.lexists(target):
                 raise ValueError(f'artifact target already exists: {target}; reconcile the orphan before recording')
             current_rels, artifacts = self._scan_artifacts(current)
-            manual_rels, manual_artifacts = self._scan_artifacts(manual, seen=set(current_rels))
+            manual_rels, manual_artifacts = self._scan_artifacts(
+                manual, seen=set(current_rels), allowed_tcs=manual_tcs)
             for tc, paths in manual_artifacts.items():
                 artifacts.setdefault(tc, []).extend(paths)
             has_current = bool(current_rels)

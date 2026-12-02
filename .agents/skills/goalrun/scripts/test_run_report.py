@@ -410,6 +410,68 @@ global.document={getElementById(id){return id==='report-data'?{textContent:JSON.
         self.run_checks(0)
         self.assertEqual(len(self.history()), 2)
 
+    def test_evidence_fails_when_testcases_change_after_latest_run(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'REQ-CART\tCart keeps items\techo x > "$GOALRUN_ARTIFACTS/TC-CART-001.png"\t-\t\n')
+        (self.folder() / 'testcase/testcases.md').write_text(
+            '| ID | Req | Test case | Automatable | Evidence |\n'
+            '|---|---|---|---|---|\n'
+            '| TC-CART-001 | REQ-CART | Reload cart | Y | IMG |\n')
+        self.cli('--run', 'shop', '--token', self.token, '--only', 'REQ-CART')
+        self.cli('evidence', 'shop', code=0)
+        (self.folder() / 'testcase/testcases.md').write_text(
+            '| ID | Req | Test case | Automatable | Evidence |\n'
+            '|---|---|---|---|---|\n'
+            '| TC-CART-001 | REQ-CART | Reload cart | Y | IMG, VID |\n')
+        stale = self.cli('evidence', 'shop', code=1)
+        self.assertIn('changed after the latest run', stale.stderr)
+
+    def test_staged_manual_artifacts_are_not_copied_for_automated_rows(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text('REQ-CART\tCart keeps items\ttrue\t-\t\n')
+        (self.folder() / 'testcase/testcases.md').write_text(
+            '| ID | Req | Test case | Automatable | Evidence |\n'
+            '|---|---|---|---|---|\n'
+            '| TC-CART-001 | REQ-CART | Reload cart | Y | IMG |\n')
+        manual_file = self.folder() / 'artifacts/manual/TC-CART-001/stale.png'
+        manual_file.parent.mkdir(parents=True)
+        manual_file.write_text('png')
+        self.cli('--run', 'shop', '--token', self.token, '--only', 'REQ-CART')
+        out = self.cli('evidence', 'shop', code=1)
+        self.assertIn('0/1 present, 1 missing', out.stdout)
+
+    def test_non_regular_manual_artifact_fifo_is_rejected(self):
+        import report
+        from run_store import RunError, Store
+        fifo = self.folder() / 'artifacts/manual/TC-1/pipe.png'
+        fifo.parent.mkdir(parents=True)
+        os.mkfifo(fifo)
+        self.addCleanup(lambda: fifo.unlink(missing_ok=True))
+        with self.assertRaisesRegex(RunError, 'regular file'):
+            report.record(Store(self.root).inspect('shop'), {}, str(self.root))
+
+    def test_removed_requirement_text_is_included_in_translation_cache(self):
+        import report
+        runs = [
+            {'n': 1, 'at': 1, 'ledger': [['REQ-A', 'Keep A'], ['REQ-B', 'Drop B']],
+             'reqs': ['REQ-A', 'REQ-B'], 'rows': {'REQ-A': 'VERIFIED', 'REQ-B': 'PASS'},
+             'fingerprint': {'source': '1'}},
+            {'n': 2, 'at': 2, 'ledger': [['REQ-A', 'Keep A']],
+             'reqs': ['REQ-A'], 'rows': {'REQ-A': 'VERIFIED'},
+             'fingerprint': {'source': '2'}},
+        ]
+        model = report.build(runs)
+        _, untranslated, cache_path = report.translate(model, 'vi', str(self.folder()))
+        cache = json.loads(Path(cache_path).read_text())
+        self.assertIn('Drop B', cache)
+        self.assertGreaterEqual(untranslated, 2)
+        cache['Drop B'] = 'Bỏ B'
+        Path(cache_path).write_text(json.dumps(cache, ensure_ascii=False))
+        model2 = report.build(runs)
+        report.translate(model2, 'vi', str(self.folder()))
+        self.assertEqual(model2['removed'][0]['what'], 'Bỏ B')
+
     def test_start_session_archives_orphan_artifact_dir_from_killed_record(self):
         self.run_checks(1)
         orphan = self.folder() / 'artifacts/R2'

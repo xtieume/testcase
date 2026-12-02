@@ -195,6 +195,12 @@ def record(view, result, root, safe=None):
     is_only = result['only_scope'] is not None if 'only_scope' in result else has_flag('--only')
     subset_verify = (bool(result['verify_scope']) if 'verify_scope' in result
                      else has_flag('--verify') and not result.get('whole_ledger_verified'))
+    ledger = read_ledger(os.path.join(paths['goalrun_dir'], 'ledger.tsv'))
+    reqs = read_lines(os.path.join(paths['goalrun_dir'], 'reqs.txt'))
+    cases = read_cases(paths['testcases'])
+    manual_reqs = {r.casefold() for row_entry in ledger if len(row_entry) > 2 and row_entry[2]
+                   for r in _reqs_of(row_entry[0], row_entry[1], reqs)}
+    manual_tcs = {tc for tc, c in cases.items() if _case_reqs(c.get('req', '')) & manual_reqs}
     entry = {'at': result.get('at') or time.time(), 'commit': _commit(root),
              'evidence_id': result.get('id'),
              'mode': 'verify' if is_verify else 'only' if is_only else 'all',
@@ -203,10 +209,8 @@ def record(view, result, root, safe=None):
              'fingerprint': result.get('fingerprint'), 'inputs_changed': result.get('inputs_changed', False),
              'rows': {k: v.get('status') for k, v in (result.get('rows') or {}).items()},
              'goal': view.get('manifest', {}).get('goal') or view.get('goal') or '',
-             'ledger': read_ledger(os.path.join(paths['goalrun_dir'], 'ledger.tsv')),
-             'reqs': read_lines(os.path.join(paths['goalrun_dir'], 'reqs.txt')),
-             'cases': read_cases(paths['testcases'])}
-    return Store(root).reports(run_dir, safe).record(entry, KEEP_RUNS)
+             'ledger': ledger, 'reqs': reqs, 'cases': cases}
+    return Store(root).reports(run_dir, safe).record(entry, KEEP_RUNS, manual_tcs=manual_tcs)
 
 
 # --- the model the page and the Markdown are drawn from -------------------------------------
@@ -406,7 +410,9 @@ def translate(model, lang, run_dir, safe=None, files=None):
         raise ValueError(f'{path}: invalid translation cache: {e}') from e
     if not isinstance(cache, dict):
         raise ValueError(f'{path}: translation cache must be an object')
-    sources = [r['what'] for r in model['rows']] + ([model['goal']] if model['goal'] else [])
+    sources = ([r['what'] for r in model['rows']]
+               + [r['what'] for r in model.get('removed') or []]
+               + ([model['goal']] if model['goal'] else []))
     builtin_labels = lang in LABELS or base_lang in LABELS
     if not builtin_labels:
         sources += [v for _, v in _flatten(LABELS['en'])]
@@ -419,6 +425,8 @@ def translate(model, lang, run_dir, safe=None, files=None):
         files.write_text(name, json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + '\n')
     tr = lambda s: cache.get(s) or s
     for r in model['rows']:
+        r['what'] = tr(r['what'])
+    for r in model.get('removed') or []:
         r['what'] = tr(r['what'])
     model['goal'] = tr(model['goal'])
     if not builtin_labels:
@@ -524,10 +532,13 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fing
         print('\n'.join(lines) if lines else '(no test case declares evidence in testcases.md)')
         result = model['evidence_result']
         print(f"{result['have']}/{result['need']} present, {missing} missing")
-        if 'history_gap' in model['blockers']:
+        gap = 'history_gap' in model['blockers']
+        stale = 'stale' in model['blockers']
+        if gap:
             sys.stderr.write(f'latest command for {run_id} was not recorded in history — rerun checks\n')
-            return 1
-        return 1 if missing else 0
+        if stale:
+            sys.stderr.write(f'workspace or test cases changed after the latest run for {run_id} — rerun checks\n')
+        return 1 if (missing or gap or stale) else 0
     labels, untranslated, cache = translate(model, lang, run_dir, files=files)
     if untranslated:
         sys.stderr.write(f'{untranslated} untranslated string(s) shown in English: fill them in {cache}, '
@@ -540,8 +551,11 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fing
         sys.stdout.write(text)
     missing = model['runs'][-1]['missing'] if evidence else 0
     gap = evidence and 'history_gap' in model['blockers']
+    stale = evidence and 'stale' in model['blockers']
     if missing:
         sys.stderr.write(f'{missing} requirement(s) with evidence missing — see `evidence {run_id}`\n')
     if gap:
         sys.stderr.write(f'latest command for {run_id} was not recorded in history — rerun checks\n')
-    return 1 if (missing or gap) else 0
+    if stale:
+        sys.stderr.write(f'workspace or test cases changed after the latest run for {run_id} — rerun checks\n')
+    return 1 if (missing or gap or stale) else 0

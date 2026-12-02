@@ -234,8 +234,8 @@ you have run.
      cause (wrong scope/oracle, duplicated claims across docs, ambiguous spec, or self-inflicted
      regressions). Never grind to round 6–10: log `escalated` in `## Round log`, group findings
      by root cause, and ask the user before running another round. The lint rejects five
-     consecutive material rounds without a `rebuilt` or `escalated` stop; the report's first line
-     names why it stopped.
+     consecutive material rounds without a `rebuilt` or `escalated` stop, and requires an
+     `ESCALATED` or `INCOMPLETE` first line when the log ends on `escalated`.
 
    A deadline is not a stop condition. Stopping to log `escalated` and diagnose a root cause at
    round 5+ is pausing to fix the cause, not calling an unconverged audit done. If the user

@@ -243,10 +243,22 @@ Searched the tree for: first, second, third — nothing outside the set.
           "shared root cause", "five material rounds ending without escalation")
     fires(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |", five_material + "\n| 6 | merged | 0 | 0 | 0 | 0 |"),
           "shared root cause", "round 6 after five material rounds without escalation")
-    # an escalated checkpoint resets the 5-round counter, NOT the new-row rebuild detector
-    problems, _ = run(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |",
-                                     five_material + "\n| 5 | escalated | | | | |"))
+    # ending on escalated requires an ESCALATED/INCOMPLETE first line, and never masks a mass flip
+    paused_escalated = report.replace("| 1 | merged | 0 | 0 | 0 | 0 |",
+                                      five_material + "\n| 5 | escalated | | | | |")
+    fires(paused_escalated,
+          "ESCALATED", "paused escalated report without first-line banner")
+    problems, _ = run("ESCALATED — stopped after round 5: shared root cause.\n\n" + paused_escalated)
     assert problems == [], problems
+    mass_flip_escalated = (
+        "ESCALATED — stopped after round 5: shared root cause.\n\n"
+        + report.replace("| 1 | merged | 0 | 0 | 0 | 0 |",
+                         "\n".join(f"| {i} | merged | 0 | 1 | 0 | 0 |" for i in range(1, 5))
+                         + "\n| 5 | merged | 0 | 10 | 0 | 0 |\n| 5 | escalated | | | | |")
+    )
+    fires(mass_flip_escalated,
+          "a flip is a new claim", "escalated row must not mask a >5 verdict flip")
+    # resumed after escalated and converged: no banner needed, and escalated does not reset new-row streak
     escalated_log = (
         five_material
         + "\n| 5 | escalated | | | | |\n| 6 | merged | 0 | 1 | 0 | 0 |\n| 7 | merged | 0 | 0 | 0 | 0 |"
@@ -423,14 +435,28 @@ def lint_round_log(path, text):
 
     non_empty = [(h, r) for h, r in logs if r]
     if non_empty:
+        if any("escalated" in r[-1].get("status", "").lower() for _, r in non_empty):
+            first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+            if not re.search(r"\b(escalated|incomplete)\b", first_line, re.I):
+                problems.append(f"{path}: round log ends on `escalated` without an `ESCALATED` or "
+                                f"`INCOMPLETE` first line — name why the loop stopped so a paused "
+                                f"audit cannot read like a finished one")
         cross = [(h, r) for h, r in non_empty if not is_shard_heading(h)]
         final_heading, final_rounds = cross[-1] if cross else non_empty[-1]
-        last_row = final_rounds[-1]
-        is_unconverged_shard = is_shard_heading(final_heading) and "unconverged" in last_row.get("status", "").lower()
-        if not is_unconverged_shard and num(last_row, "verdict changes") > 5:
-            problems.append(f"{path}: the last round changed {num(last_row, 'verdict changes')} "
-                            f"verdicts and nothing reviewed them — a flip is a new claim; run the "
-                            f"round after")
+        review_rows = [
+            row for row in final_rounds
+            if not any(k in row.get("status", "").lower() for k in ("rebuilt", "escalated"))
+        ]
+        if review_rows:
+            last_review = review_rows[-1]
+            is_unconverged_shard = (
+                is_shard_heading(final_heading)
+                and "unconverged" in last_review.get("status", "").lower()
+            )
+            if not is_unconverged_shard and num(last_review, "verdict changes") > 5:
+                problems.append(f"{path}: the last review round changed {num(last_review, 'verdict changes')} "
+                                f"verdicts and nothing reviewed them — a flip is a new claim; run the "
+                                f"round after")
     return problems
 
 

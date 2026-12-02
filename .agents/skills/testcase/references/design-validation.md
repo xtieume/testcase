@@ -152,7 +152,7 @@ frame was a requirement at all.
 
 ## Writing it up
 
-Use the step-3 table, all ten columns, `Req` = `D<n>`. A five-column "design table" does not
+Use the step-3 table, all eleven columns, `Req` = `D<n>`. A five-column "design table" does not
 parse. Keep the node link beside the `D<n>` list, not in the cell.
 
 **Categorise by what the case exercises, not by "it is visual".** `summarize.py` counts only

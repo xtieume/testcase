@@ -8,11 +8,14 @@ Ownership never expires; takeover requires the observed generation explicitly.
 from contextlib import contextmanager
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
+from urllib.parse import quote
 import uuid
 
 
@@ -70,19 +73,25 @@ class Store:
     @contextmanager
     def lock(self, run_id):
         self._id(run_id)
-        self._safe(self.runs)
+        path = self._safe(os.path.join(self.runs, run_id + '.lock'))
+        with self._file_lock(path, f'run {run_id!r}'):
+            yield
+
+    @contextmanager
+    def _file_lock(self, path, label, blocking=False):
+        """The same fenced lock primitive for engine ownership and short storage transactions."""
         try:
-            os.makedirs(self.runs, exist_ok=True)
-            path = self._safe(os.path.join(self.runs, run_id + '.lock'))
+            os.makedirs(self._safe(os.path.dirname(path)), exist_ok=True)
+            path = self._safe(path)
             flags = os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0)
             fd = os.open(path, flags, 0o600)
         except OSError as exc:
-            raise RunError(f'cannot open run lock: {exc}') from exc
+            raise RunError(f'cannot open {label} lock: {exc}') from exc
         try:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
             except OSError as exc:
-                raise RunError(f'run {run_id!r} is locked by another process') from exc
+                raise RunError(f'{label} is locked by another process') from exc
             yield
         finally:
             os.close(fd)
@@ -99,23 +108,47 @@ class Store:
             raise RunError(f'cannot read run state at {path}: {exc}') from exc
 
     def _atomic(self, path, value):
-        self._safe(path)
-        temporary = None
         try:
-            fd, temporary = tempfile.mkstemp(suffix='.tmp', dir=os.path.dirname(path))
-            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-                json.dump(value, stream, indent=2, sort_keys=True)
-                stream.write('\n')
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-            temporary = None
-            self._sync_dir(os.path.dirname(path))
+            self.atomic_text(path, json.dumps(value, indent=2, sort_keys=True) + '\n')
         except (OSError, TypeError, ValueError) as exc:
             raise RunError(f'cannot persist run state: {exc}') from exc
+
+    def atomic_text(self, path, text, external=False, mode=None):
+        """One publication path for state, history, translations and rendered output."""
+        def destination():
+            full = os.path.abspath(os.fspath(path))
+            try:
+                in_root = os.path.commonpath((self.root, full)) == self.root
+            except ValueError:
+                in_root = False
+            if in_root:
+                return self._safe(full)
+            if not external:
+                raise RunError(f'run path leaves workspace: {full}')
+            if os.path.islink(full):
+                raise RunError(f'output path is symlinked: {full}')
+            return os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
+        target = destination()
+        temporary = None
+        try:
+            fd, temporary = tempfile.mkstemp(suffix='.tmp', dir=os.path.dirname(target))
+            with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                stream.write(text)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if mode is not None:
+                os.chmod(temporary, mode)
+            if destination() != target:
+                raise RunError(f'output path changed before publication: {path}')
+            os.replace(temporary, target)
+            temporary = None
+            self._sync_dir(os.path.dirname(target))
         finally:
             if temporary is not None:
                 os.unlink(temporary)
+
+    def reports(self, run_dir, safe=None):
+        return ReportFiles(self, run_dir, safe)
 
     @staticmethod
     def _sync_dir(directory):
@@ -270,3 +303,258 @@ class Store:
         if failure is not None:
             checkpoint['failures'][failure] = checkpoint['failures'].get(failure, 0) + 1
         return self._save(view, checkpoint)
+
+
+class ReportFiles:
+    """Run-store ownership of report history, captures, caches and publication.
+
+    A short lock protects artifact/history transitions and report snapshots. It never
+    covers engine checks, so readers need neither a writer token nor a finished run.
+    """
+
+    def __init__(self, store, run_dir, safe=None):
+        self.store = store
+        self.safe = safe or store._safe
+        self.run_dir = self.safe(os.path.abspath(run_dir))
+
+    def path(self, name):
+        full = self.safe(os.path.join(self.run_dir, name))
+        if os.path.commonpath((self.run_dir, full)) != self.run_dir:
+            raise RunError(f'report path leaves run directory: {name}')
+        return full
+
+    def lock(self):
+        return self.store._file_lock(self.path('.report.lock'), 'report storage', blocking=True)
+
+    def read_text(self, name):
+        return Path(self.path(name)).read_text(encoding='utf-8')
+
+    def write_text(self, name, text):
+        self.store.atomic_text(self.path(name), text)
+
+    RESERVED_FILES = frozenset({'manifest.json', 'checkpoint.json', 'history.jsonl', '.report.lock'})
+    RESERVED_DIRS = frozenset({'goalrun', 'docs-review', 'testcase', 'artifacts', 'evidence'})
+
+    def publish(self, path, text, external=False):
+        """Report is read-only toward the workspace: inside it, a page may only be a
+        non-reserved file directly in this run directory. Both the spelled and the resolved
+        parent are checked, by file identity, so symlinks and case-insensitive spellings
+        cannot reach a tracked file, another run or store state."""
+        full = os.path.abspath(os.fspath(path))
+        name = os.path.basename(full).casefold()
+        reserved = name in {n.casefold() for n in self.RESERVED_FILES | self.RESERVED_DIRS} or \
+            (name.startswith('translations.') and name.endswith('.json'))
+        for parent in (os.path.dirname(full), os.path.realpath(os.path.dirname(full))):
+            if self._within(parent, self.store.root) and (reserved or not self._same(parent, self.run_dir)):
+                raise RunError(f'refusing to write a report into the workspace or over run store state: {path} '
+                               f'— use the run directory, a path outside the workspace, or -')
+        self.store.atomic_text(path, text, external=external, mode=0o644)
+
+    @staticmethod
+    def _same(a, b):
+        try:
+            return os.path.samefile(a, b)
+        except OSError:
+            return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+    @classmethod
+    def _within(cls, path, root):
+        while True:
+            if cls._same(path, root):
+                return True
+            parent = os.path.dirname(path)
+            if parent == path:
+                return False
+            path = parent
+
+    @staticmethod
+    def _validate_history_entry(entry, line_no):
+        if not isinstance(entry, dict):
+            raise ValueError(f'line {line_no}: entry must be an object')
+        if type(entry.get('n')) is not int or entry['n'] != line_no:
+            raise ValueError(f'line {line_no}: n must equal {line_no}')
+        rows = entry.get('rows')
+        if not isinstance(rows, dict) or any(
+                not isinstance(k, str) or (v is not None and not isinstance(v, str))
+                for k, v in rows.items()):
+            raise ValueError(f'line {line_no}: rows must map row IDs to status strings')
+        ledger = entry.get('ledger')
+        if not isinstance(ledger, list) or any(
+                not isinstance(r, list) or len(r) not in (2, 3) or
+                not isinstance(r[0], str) or not isinstance(r[1], str) or
+                (len(r) == 3 and type(r[2]) is not bool)
+                for r in ledger):
+            raise ValueError(f'line {line_no}: ledger must be a list of [id, what] or [id, what, manual] rows')
+        if 'reqs' in entry and (not isinstance(entry['reqs'], list) or
+                                any(not isinstance(r, str) for r in entry['reqs'])):
+            raise ValueError(f'line {line_no}: reqs must be a list of strings')
+        if 'cases' in entry:
+            cases = entry['cases']
+            if not isinstance(cases, dict) or any(
+                    not isinstance(k, str) or not isinstance(v, dict) or
+                    ('req' in v and not isinstance(v['req'], str)) or
+                    ('evidence' in v and (not isinstance(v['evidence'], list) or
+                                          any(not isinstance(kind, str) for kind in v['evidence'])))
+                    for k, v in cases.items()):
+                raise ValueError(f'line {line_no}: cases must map test case IDs to {{req, evidence}} objects')
+        if 'artifacts' in entry and (
+                not isinstance(entry['artifacts'], dict) or
+                any(not isinstance(k, str) or not isinstance(v, list) or
+                    any(not isinstance(p, str) for p in v)
+                    for k, v in entry['artifacts'].items())):
+            raise ValueError(f'line {line_no}: artifacts must map test case IDs to path lists')
+        if 'at' in entry and entry['at'] is not None and (
+                isinstance(entry['at'], bool) or not isinstance(entry['at'], (int, float)) or
+                not math.isfinite(entry['at']) or not (0 <= entry['at'] <= 253402300799)):
+            raise ValueError(f'line {line_no}: at must be a valid timestamp')
+        for key in ('goal', 'commit', 'mode', 'evidence_id'):
+            if key in entry and entry[key] is not None and not isinstance(entry[key], str):
+                raise ValueError(f'line {line_no}: {key} must be a string')
+        for key in ('subset', 'inputs_changed'):
+            if key in entry and type(entry[key]) is not bool:
+                raise ValueError(f'line {line_no}: {key} must be a boolean')
+        if 'exit_code' in entry and entry['exit_code'] is not None and type(entry['exit_code']) is not int:
+            raise ValueError(f'line {line_no}: exit_code must be an integer')
+        if 'fingerprint' in entry and entry['fingerprint'] is not None and not _fingerprint_shape(entry['fingerprint']):
+            raise ValueError(f'line {line_no}: fingerprint has an invalid shape')
+
+    def history(self):
+        path = self.path('history.jsonl')
+        try:
+            entries = [json.loads(line) for line in self.read_text('history.jsonl').splitlines() if line.strip()]
+            for line_no, entry in enumerate(entries, 1):
+                self._validate_history_entry(entry, line_no)
+            return entries
+        except FileNotFoundError:
+            return []
+        except ValueError as exc:
+            raise ValueError(f'{path}: {exc}') from exc
+
+    def start_session(self):
+        with self.lock():
+            current = self.path('artifacts/current')
+            if os.path.isdir(current):
+                shutil.rmtree(current)
+            elif os.path.lexists(current):
+                os.unlink(current)
+            os.makedirs(current, exist_ok=True)
+            # Archive any orphan R<k> left by a killed record() so the next run is never wedged.
+            try:
+                recorded = len(self.history())
+            except (OSError, ValueError, RunError):
+                recorded = None
+            if recorded is not None:
+                artifacts_root = self.path('artifacts')
+                for name in sorted(os.listdir(artifacts_root)):
+                    if re.fullmatch(r'R\d+', name) and int(name[1:]) > recorded:
+                        orphan = self.path('artifacts/' + name)
+                        archived = self.path(f'artifacts/orphan-{name}-{uuid.uuid4().hex[:8]}')
+                        os.rename(orphan, archived)
+            return current
+
+    def _scan_artifacts(self, root_dir, seen=None, allowed_tcs=None):
+        """Validate every directory/file under root_dir (rejecting symlinks and non-regular files)."""
+        rels, artifacts = [], {}
+        if not os.path.isdir(root_dir):
+            return rels, artifacts
+        for base, dirs, names in os.walk(root_dir):
+            for name in dirs:
+                self.path(os.path.relpath(os.path.join(base, name), self.run_dir))
+            for name in sorted(names):
+                full = self.path(os.path.relpath(os.path.join(base, name), self.run_dir))
+                if not stat.S_ISREG(os.lstat(full).st_mode):
+                    raise RunError(f'artifact is not a regular file: {full}')
+                rel = os.path.relpath(full, root_dir).replace(os.sep, '/')
+                if seen is not None and rel in seen:
+                    continue
+                first = rel.split('/')[0]
+                tc = first if '/' in rel else first.split('.')[0]
+                if allowed_tcs is not None and tc not in allowed_tcs:
+                    continue
+                rels.append(rel)
+                artifacts.setdefault(tc, []).append(rel)
+        return rels, artifacts
+
+    def record(self, entry, keep=2, manual_tcs=None):
+        with self.lock():
+            history = self.history()
+            n = len(history) + 1
+            current = self.path('artifacts/current')
+            manual = self.path('artifacts/manual')
+            target = self.path(f'artifacts/R{n}')
+            if os.path.lexists(target):
+                raise ValueError(f'artifact target already exists: {target}; reconcile the orphan before recording')
+            current_rels, artifacts = self._scan_artifacts(current)
+            manual_rels, manual_artifacts = self._scan_artifacts(
+                manual, seen=set(current_rels), allowed_tcs=manual_tcs)
+            for tc, paths in manual_artifacts.items():
+                artifacts.setdefault(tc, []).extend(paths)
+            has_current = bool(current_rels)
+            has_manual = bool(manual_rels)
+            entry = dict(entry, n=n, artifacts={k: sorted(v) for k, v in sorted(artifacts.items())})
+            text = ''.join(json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n'
+                           for item in history + [entry])
+            filed_current = False
+            created_target = False
+            try:
+                if has_current:
+                    os.rename(current, target)
+                    filed_current = True
+                elif has_manual:
+                    os.makedirs(target, exist_ok=True)
+                    created_target = True
+                if has_manual:
+                    for rel in manual_rels:
+                        src = self.path(f'artifacts/manual/{rel}')
+                        dst = self.path(f'artifacts/R{n}/{rel}')
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.copy2(src, dst)
+                if not os.path.isdir(current) and os.path.lexists(current):
+                    os.unlink(current)
+                os.makedirs(current, exist_ok=True)
+                self.write_text('history.jsonl', text)
+            except BaseException:
+                if (filed_current or created_target) and self.history() == history:
+                    if filed_current:
+                        if os.path.exists(current):
+                            os.rmdir(self.path('artifacts/current'))
+                        for rel in manual_rels:
+                            copied = self.path(f'artifacts/R{n}/{rel}')
+                            if os.path.exists(copied):
+                                os.unlink(copied)
+                        os.rename(self.path(f'artifacts/R{n}'), current)
+                    elif created_target and os.path.isdir(target):
+                        shutil.rmtree(target)
+                raise
+            artifacts_root = self.path('artifacts')
+            orphans = []
+            for name in sorted(os.listdir(artifacts_root)):
+                if re.fullmatch(r'R\d+', name) and int(name[1:]) < n - keep + 1:
+                    shutil.rmtree(self.path('artifacts/' + name))
+                else:
+                    match = re.fullmatch(r'orphan-R(\d+)-[0-9a-f]+', name)
+                    if match:
+                        if int(match.group(1)) < n - keep + 1:
+                            shutil.rmtree(self.path('artifacts/' + name))
+                        else:
+                            orphans.append(name)
+            for name in orphans[:-keep] if keep > 0 else orphans:
+                shutil.rmtree(self.path('artifacts/' + name))
+            return entry
+
+    def capture(self, n, rel, rel_base, include_text=False):
+        directory = self.path(f'artifacts/R{n}')
+        full = self.path(f'artifacts/R{n}/{rel}')
+        if os.path.commonpath((directory, full)) != directory:
+            raise RunError(f'capture path leaves its numbered directory: {rel}')
+        if not os.path.isfile(full):
+            return None
+        item = {'file': f'artifacts/R{n}/{rel}',
+                'src': quote(os.path.relpath(full, rel_base).replace(os.sep, '/'), safe='/')}
+        if include_text:
+            try:
+                with open(full, encoding='utf-8', errors='replace') as stream:
+                    item['text'] = stream.read(8000)
+            except FileNotFoundError:
+                return None
+        return item

@@ -22,8 +22,9 @@ import time
 import uuid
 
 from run_store import RunError, Store
+import report
 
-ACTIONS = ('init', 'list', 'inspect', 'resume', 'checkpoint', 'release', 'migrate')
+ACTIONS = ('init', 'list', 'inspect', 'resume', 'checkpoint', 'release', 'migrate', 'report', 'evidence')
 
 
 def digest(data):
@@ -90,6 +91,7 @@ def redacted_argv(argv, token):
 # Per-process bookkeeping: terminal, SSH/tmux session and per-step CI variables differ between
 # two shells running the same checks, so they must not stale a proof.
 SESSION_VARIABLES = {
+    'GOALRUN_ARTIFACTS',  # set per named command for its checks; not an input
     '_', 'SHLVL', 'PWD', 'OLDPWD', 'TERM', 'COLUMNS', 'LINES', 'TERM_SESSION_ID',
     'ITERM_SESSION_ID', 'WINDOWID', 'SECURITYSESSIONID', 'TMUX', 'TMUX_PANE', 'STY',
     'SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'SSH_CLIENT', 'SSH_CONNECTION', 'SSH_TTY', 'GPG_TTY',
@@ -681,6 +683,9 @@ class Session:
         self.view = store.require(run_id, token)
         self.evidence_dir = store._safe(os.path.join(self.view['paths']['run_dir'], 'evidence'))
         os.makedirs(self.evidence_dir, exist_ok=True)
+        # checks leave screenshots, videos, logs... here; finish() files them under the run's number
+        artifacts = store.reports(self.view['paths']['run_dir']).start_session()
+        os.environ['GOALRUN_ARTIFACTS'] = artifacts
         self.evidence_id = str(uuid.uuid4())
         self.rows = {}
         self.checks = []
@@ -803,9 +808,14 @@ class Session:
         result = self.result()
         result.update({'exit_code': code, 'state': 'completed', 'fingerprint': after,
                        'inputs_changed': self.before != after, 'log': log_path,
+                       'verify_scope': self.args.verify, 'only_scope': self.args.only,
                        'whole_ledger_verified': code == 0 and self.args.verify == '' and self.before == after})
         self.publish(result)
         atomic_json(self.store, os.path.join(self.evidence_dir, self.evidence_id + '.json'), result)
+        try:
+            report.record(view, result, self.store.root, self.store._safe)
+        except (OSError, ValueError, RunError) as e:  # the verdict is already saved; history is a view of it
+            sys.stderr.write(f'run history not recorded: {e}\n')
 
 
 @contextmanager
@@ -917,7 +927,7 @@ def initialize_run(store, engine, args):
 
 
 def lifecycle(engine, argv):
-    parser = argparse.ArgumentParser(description='Persistent goalrun lifecycle (JSON output)')
+    parser = argparse.ArgumentParser(description='Persistent goalrun lifecycle (JSON output)', allow_abbrev=False)
     parser.add_argument('action', choices=ACTIONS)
     parser.add_argument('run_id', nargs='?')
     parser.add_argument('--goal')
@@ -929,8 +939,33 @@ def lifecycle(engine, argv):
     parser.add_argument('--next', dest='next_action')
     parser.add_argument('--note', default='')
     parser.add_argument('--failure')
+    parser.add_argument('--format', choices=('html', 'md'), default='html', help='report: page or Markdown')
+    parser.add_argument('--lang', default='en', help='report: language; other than en/vi needs translations')
+    parser.add_argument('--out', help='report: file to write (- for stdout)')
+    parser.add_argument('--evidence', action='store_true', help='report: include evidence, fail when any is missing')
+    parser.add_argument('--only', metavar='A,B', help='report/evidence: these rows only')
     a = parser.parse_args(argv)
+    all_flags = {'--goal', '--spec', '--owner', '--token', '--expected-generation',
+                 '--phase', '--next', '--note', '--failure',
+                 '--format', '--lang', '--out', '--evidence', '--only'}
+    report_flags = {'--format', '--lang', '--out', '--evidence', '--only'}
+    supplied = {arg.split('=', 1)[0] for arg in argv if arg.startswith('--')}
+    if a.action == 'report':
+        unsupported = (supplied & all_flags) - report_flags
+    elif a.action == 'evidence':
+        unsupported = (supplied & all_flags) - {'--only'}
+    else:
+        unsupported = supplied & report_flags
+    if unsupported:
+        parser.error(f"{', '.join(sorted(unsupported))} not supported for {a.action}")
     store = Store()
+    if a.action in ('report', 'evidence'):
+        if not a.run_id:
+            raise RunError('select a run id explicitly')
+        # the same view `inspect` prints: report can never say DONE while inspect says proof_stale
+        run_state = evidence_view(store, store.inspect(a.run_id), engine)
+        return report.command(store, a.run_id, a.action, a.format, a.lang, a.out, a.evidence, a.only,
+                              run_state=run_state)
     if a.action == 'list':
         if a.run_id:
             raise RunError('list does not take a run id')

@@ -178,9 +178,10 @@ def lint(headers, rows):
     i_steps = col(headers, "steps")
     i_req = col(headers, "req", "requirement")
     i_auto = col(headers, "automatable")
+    i_evidence = col(headers, "evidence")
 
     for name, idx in [("ID", i_id), ("Category", i_cat), ("Priority", i_pri),
-                      ("Expected Result", i_exp), ("Steps", i_steps), ("Req", i_req)]:
+                      ("Expected Result", i_exp), ("Steps", i_steps), ("Req", i_req), ("Evidence", i_evidence)]:
         if idx is None:
             problems.append(f"missing column: {name}")
 
@@ -195,6 +196,8 @@ def lint(headers, rows):
             problems.append(f"row {n}: empty ID")
         if is_obsolete(headers, row):
             continue
+        if i_evidence is not None and not get(row, i_evidence):
+            problems.append(f"{tc_id}: empty Evidence (use — for none)")
         if not get(row, i_exp):
             problems.append(f"{tc_id}: empty Expected Result")
         if not get(row, i_req):
@@ -295,7 +298,10 @@ def requirement_coverage(headers, rows, req_ids):
     requirement nothing traces to is the gap a second pass over the table cannot see.
     """
     i_req = col(headers, "req", "requirement")
-    counts = Counter(norm(get(r, i_req)) for r in live_rows(headers, rows))
+    # one case may trace to several requirements (`R1, R2`), split as goalrun's report splits them
+    cells = [[p.strip() for p in re.split(r"[,;/+]", get(r, i_req)) if p.strip()]
+             for r in live_rows(headers, rows)]
+    counts = Counter(norm(p) for parts in cells for p in parts)
     listed = {norm(r) for r in req_ids}
 
     problems, out = [], ["## Requirement Coverage", ""]
@@ -305,7 +311,7 @@ def requirement_coverage(headers, rows, req_ids):
         if not n:
             problems.append(f"requirement {rid}: no test case traces to it")
 
-    originals = {norm(get(r, i_req)): get(r, i_req) for r in live_rows(headers, rows) if get(r, i_req)}
+    originals = {norm(p): p for parts in cells for p in parts}
     for key in sorted(k for k in counts if k and k != "reg" and k not in listed):
         problems.append(f"Req {originals[key]!r} is not in the requirement list — typo, or the list is stale")
 
@@ -412,24 +418,24 @@ def to_csv(headers, rows, path):
 SAMPLE = """
 Intro text.
 
-| ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | Priority | Automatable |
-| -- | --- | -------- | --------- | ------------- | ----- | --------------- | -------- | ----------- |
-| TC-A-001 | R1 | Positive | happy | none | enter `100` | saved | P0 | Y |
-| TC-A-001 | R1 | Boundary | dup id | none | enter `0` | saved | P1 | N |
-| TC-A-003 | | Nonsense | no req | none | enter a valid value | | P5 | maybe |
-| TC-A-004 | R2 | Positive | gone | none | enter `1` | saved | P2 | Y |
+| ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | Priority | Automatable | Evidence |
+| -- | --- | -------- | --------- | ------------- | ----- | --------------- | -------- | ----------- | --- |
+| TC-A-001 | R1 | Positive | happy | none | enter `100` | saved | P0 | Y | — |
+| TC-A-001 | R1 | Boundary | dup id | none | enter `0` | saved | P1 | N | — |
+| TC-A-003 | | Nonsense | no req | none | enter a valid value | | P5 | maybe | — |
+| TC-A-004 | R2 | Positive | gone | none | enter `1` | saved | P2 | Y | — |
 """
 
 # 11 live cases, 9 of them Positive. R3 is covered by Positive only, R4 by Boundary.
 RATIO_SAMPLE = """
-| ID | Req | Category | Steps | Expected Result | Priority |
-| -- | --- | -------- | ----- | --------------- | -------- |
+| ID | Req | Category | Steps | Expected Result | Priority | Evidence |
+| -- | --- | -------- | ----- | --------------- | -------- | --- |
 """ + "".join(
-    f"| TC-B-{n:03d} | R3 | Positive | enter `{n}` | saved | P1 |\n" for n in range(1, 9)
-) + """| TC-B-009 | R4 | Boundary | enter `0` | rejected | P0 |
-| TC-B-010 | R4 | Positive | enter `1` | saved | P1 |
-| TC-B-011 | REG | Regression | reopen | unchanged | P2 |
-| TC-B-012 [OBSOLETE] | R5 | Positive | old | saved | P2 |
+    f"| TC-B-{n:03d} | R3 | Positive | enter `{n}` | saved | P1 | — |\n" for n in range(1, 9)
+) + """| TC-B-009 | R4 | Boundary | enter `0` | rejected | P0 | — |
+| TC-B-010 | R4 | Positive | enter `1` | saved | P1 | — |
+| TC-B-011 | REG | Regression | reopen | unchanged | P2 | — |
+| TC-B-012 [OBSOLETE] | R5 | Positive | old | saved | P2 | — |
 """
 
 
@@ -445,7 +451,11 @@ def selfcheck():
                      "TC-A-003: invalid Automatable 'maybe'"]:
         assert expected in problems, f"missing {expected!r} in:\n{problems}"
     assert "missing column" not in problems, problems
-    assert "\n".join(lint(["Test Case"], [["x"]])).count("missing column") == 6
+    assert "\n".join(lint(["Test Case"], [["x"]])).count("missing column") == 7
+
+    assert "missing column: Evidence" in lint(["ID"], [["TC-1"]])
+    assert "TC-1: empty Evidence (use — for none)" in lint(["ID", "Evidence"], [["TC-1", ""]])
+    assert not any("Evidence" in p for p in lint(["ID", "Evidence"], [["TC-1", "—"]]))
 
     text = summary(headers, rows)
     assert "Total test cases: 4" in text
@@ -508,11 +518,14 @@ def selfcheck():
     joined = "\n".join(req_problems)
     assert "requirement R6: no test case traces to it" in joined, joined
     assert "Req 'R5' is not in the requirement list" not in joined, joined  # obsolete row
+    shared = [["TC-X", "R3, R6", "P1"]]
+    req_problems, _ = requirement_coverage(["ID", "Req", "Priority"], shared, ["R3", "R6"])
+    assert req_problems == [], req_problems
     req_problems, _ = requirement_coverage(r_head, r_rows, ["R3"])
     assert "Req 'R4' is not in the requirement list" in "\n".join(req_problems), req_problems
 
     # Diff by ID.
-    older = SAMPLE.replace("| TC-A-004 | R2 | Positive | gone | none | enter `1` | saved | P2 | Y |\n", "")
+    older = SAMPLE.replace("| TC-A-004 | R2 | Positive | gone | none | enter `1` | saved | P2 | Y | — |\n", "")
     report, diff_problems = diff_tables(SAMPLE, older)
     assert "+ " not in report and "- TC-A-004" in report, report
     assert "TC-A-004 was deleted" in "\n".join(diff_problems), diff_problems
@@ -538,7 +551,7 @@ def selfcheck():
 
     # A column OLD never had is announced once, never reported as a per-row change.
     without_auto = "\n".join(
-        "|".join(line.split("|")[:-2]) + "|" if line.strip().startswith("|") else line
+        "|".join(line.split("|")[:9] + line.split("|")[10:]) if line.strip().startswith("|") else line
         for line in SAMPLE.splitlines())
     report, diff_problems = diff_tables(without_auto, SAMPLE)
     assert "new column: Automatable (not compared)" in report, report
@@ -558,10 +571,10 @@ def selfcheck():
     multi = SAMPLE + """
 ## Another feature
 
-| ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | Priority | Automatable |
-| -- | --- | -------- | --------- | ------------- | ----- | --------------- | -------- | ----------- |
-| TC-C-001 | R9 | Negative | second table | none | enter `7` | rejected | P1 | N |
-| TC-A-004 | R9 | Positive | id reused across sections | none | enter `8` | saved | P2 | Y |
+| ID | Req | Category | Test Case | Preconditions | Steps | Expected Result | Priority | Automatable | Evidence |
+| -- | --- | -------- | --------- | ------------- | ----- | --------------- | -------- | ----------- | --- |
+| TC-C-001 | R9 | Negative | second table | none | enter `7` | rejected | P1 | N | — |
+| TC-A-004 | R9 | Positive | id reused across sections | none | enter `8` | saved | P2 | Y | — |
 """
     m_head, m_rows = parse_table(multi)
     assert len(m_rows) == 6, m_rows
@@ -569,9 +582,9 @@ def selfcheck():
 
     # Same columns, different order: cells must follow the header name, not the index.
     swapped = SAMPLE + """
-| ID | Category | Req | Test Case | Preconditions | Steps | Expected Result | Priority | Automatable |
-| -- | -------- | --- | --------- | ------------- | ----- | --------------- | -------- | ----------- |
-| TC-D-001 | Boundary | R9 | swapped columns | none | enter `0` | rejected | P1 | Y |
+| ID | Category | Req | Test Case | Preconditions | Steps | Expected Result | Priority | Automatable | Evidence |
+| -- | -------- | --- | --------- | ------------- | ----- | --------------- | -------- | ----------- | --- |
+| TC-D-001 | Boundary | R9 | swapped columns | none | enter `0` | rejected | P1 | Y | — |
 """
     s_head, s_rows = parse_table(swapped)
     assert get(s_rows[-1], col(s_head, "category")) == "Boundary", s_rows[-1]

@@ -97,6 +97,23 @@ python3 "$GOALRUN" resume export-v1 --owner agent-b   # receives a new token
 The new owner reruns the whole-ledger `--verify` before calling it done. Details:
 [How these skills work §5](docs/how-it-works.md#5-independent-runs-and-agent-handoff).
 
+## Report and evidence
+
+Every run of the ledger is recorded as R1, R2, … in the run's `history.jsonl`. One command turns
+that history into a single HTML page, with no model involved: the verdict, the latest run against
+the one before it, every run with its time, the rows that need attention and every row with a filter.
+
+```bash
+python3 "$GOALRUN" report export-v1                   # English page in .testcases/runs/export-v1/
+python3 "$GOALRUN" report export-v1 --lang vi         # any language; requirement text from a translation cache
+python3 "$GOALRUN" report export-v1 --evidence        # with screenshots, videos, logs; exit 1 when any is missing
+python3 "$GOALRUN" evidence export-v1                 # what each test case has and lacks
+```
+
+Evidence is whatever the `Evidence` column of `testcases.md` declares (`IMG`, `VID`, `LOG`, `API`,
+`FILE`, `PDF`…). Tests write it to `$GOALRUN_ARTIFACTS`; hover a thumbnail to see the run before
+and the run after side by side. Details: [goalrun/references/report.md](.agents/skills/goalrun/references/report.md).
+
 ## Install
 
 **Claude Code** — marketplace install, gets every skill in the repo:

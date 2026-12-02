@@ -358,6 +358,11 @@ global.innerWidth=1200;global.innerHeight=800;
         self.assertIn('**DONE**', rep.stdout)
         self.assertIn('| REQ-MANUAL | — | PASS | MAN |', rep.stdout)
         self.assertIn(f"[{self.folder() / 'artifacts/R2/TC-MAN-001/proof.png'}]", rep.stdout)
+        with tempfile.TemporaryDirectory() as outside:
+            md = Path(outside) / 'report.md'
+            self.cli('report', 'shop', '--format', 'md', '--evidence', '--out', str(md))
+            link = md.read_text().split('](<', 1)[1].split('>)', 1)[0]
+            self.assertTrue((md.parent / link).resolve().is_file(), link)
         page = self.cli('report', 'shop', '--evidence', '--out', '-', code=2)
         self.assertIn('--out a file path', page.stderr)
 
@@ -1207,6 +1212,23 @@ global.innerWidth=1200;global.innerHeight=800;
         path.write_text(CASES + '\n## Coverage\n\n| ID | Req |\n|---|---|\n| TC-CART-002 | REQ-CART |\n')
         cases = report.read_cases(path)
         self.assertEqual(cases['TC-CART-002']['evidence'], ['IMG', 'VID'])
+
+    def test_manual_capture_is_not_shared_with_an_automated_row(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-MANUAL\nREQ-AUTO\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'REQ-MANUAL\tVisual check\tMANUAL:alice\t-\t\nREQ-AUTO\tAuto check\ttrue\t-\t\n')
+        (self.folder() / 'testcase/testcases.md').write_text(
+            '| ID | Req | Test case | Automatable | Evidence |\n'
+            '|---|---|---|---|---|\n'
+            '| TC-MIX-001 | REQ-MANUAL, REQ-AUTO | Shared | N | IMG |\n')
+        staged = self.folder() / 'artifacts/manual/TC-MIX-001/proof.png'
+        staged.parent.mkdir(parents=True)
+        staged.write_text('png')
+        self.cli('--run', 'shop', '--token', self.token, '--sign', 'REQ-MANUAL', '--who', 'alice')
+        self.cli('--run', 'shop', '--token', self.token, '--only', 'REQ-MANUAL,REQ-AUTO')
+        self.assertTrue(self.history())
+        for run in self.history():
+            self.assertNotIn('TC-MIX-001', run.get('artifacts', {}))
 
     # --- evidence command --------------------------------------------------------------
     def test_evidence_lists_have_and_missing_and_exits_one_when_anything_is_missing(self):

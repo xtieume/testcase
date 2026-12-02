@@ -205,9 +205,13 @@ def record(view, result, root, safe=None):
     ledger = read_ledger(os.path.join(paths['goalrun_dir'], 'ledger.tsv'))
     reqs = read_reqs(os.path.join(paths['goalrun_dir'], 'reqs.txt'))
     cases = read_cases(paths['testcases'])
-    manual_reqs = {r.casefold() for row_entry in ledger if len(row_entry) > 2 and row_entry[2]
-                   for r in _reqs_of(row_entry[0], row_entry[1], reqs)}
-    manual_tcs = {tc for tc, c in cases.items() if _case_reqs(c.get('req', '')) & manual_reqs}
+    covered = {False: set(), True: set()}
+    for row_entry in ledger:
+        covered[bool(row_entry[2])].update(r.casefold() for r in _reqs_of(row_entry[0], row_entry[1], reqs))
+    # staged manual captures belong only to cases every covered row of which is manual: a case
+    # shared with an automated row must get its capture from that row's check
+    manual_tcs = {tc for tc, c in cases.items()
+                  if _case_reqs(c.get('req', '')) & covered[True] and not _case_reqs(c.get('req', '')) & covered[False]}
     entry = {'at': result.get('at') or time.time(), 'commit': _commit(root),
              'evidence_id': result.get('id'),
              'mode': 'verify' if is_verify else 'only' if is_only else 'all',
@@ -494,7 +498,9 @@ def render_md(model, labels, run_id, base=None):
         cells = [md_cell(r['id'])] + ([(r['prev'] or {}).get('status', '—')] if model['prev_n'] else [])
         cells += [r['now']['status'], r['now']['verify'] or '—', str(r['tc'])]
         if model['evidence']:
-            found = [os.path.join(base, e['file']) if base else e['file'] for e in r.get('ev_now') or [] if e['file']]
+            # src is relative to the output file; without one, point at the run directory
+            found = [os.path.join(base, e['file']) if base else e.get('src', e['file'])
+                     for e in r.get('ev_now') or [] if e['file']]
             cells.append(f"{r['have']}/{r['need']}" + (f" {L['missing']} {r['need'] - r['have']}" if r['have'] < r['need'] else '')
                          + ''.join(f' [{md_cell(e)}](<{md_cell(e)}>)' for e in dict.fromkeys(found)))
         cells.append(md_cell(r['what']))

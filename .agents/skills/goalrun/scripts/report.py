@@ -40,7 +40,8 @@ LABELS = {
         'attention': 'Needs attention', 'all_rows': 'All requirements', 'metric': 'Metric',
         'time': 'Time', 'commit': 'Commit', 'why': 'Why', 'requirement': 'Requirement',
         'evidence_col': 'Evidence', 'before': 'before', 'after': 'after',
-        'fixed': 'fixed', 'regressed': 'regressed', 'new_rows': 'new',
+        'fixed': 'fixed', 'regressed': 'regressed', 'new_rows': 'new', 'removed_rows': 'removed',
+        'removed_since': 'Removed since',
         'all': 'All', 'changed': 'Changed', 'missing_filter': 'Evidence missing',
         'search': 'Search ID or text', 'missing': 'missing', 'none_yet': 'Not in this run',
         'pin_hint': 'click to pin', 'pinned': 'pinned · Esc or click outside to close',
@@ -71,7 +72,8 @@ LABELS = {
         'attention': 'Cần xử lý', 'all_rows': 'Tất cả requirement', 'metric': 'Chỉ số',
         'time': 'Thời gian', 'commit': 'Commit', 'why': 'Lý do', 'requirement': 'Requirement',
         'evidence_col': 'Bằng chứng', 'before': 'trước', 'after': 'sau',
-        'fixed': 'đã sửa', 'regressed': 'hỏng lại', 'new_rows': 'mới',
+        'fixed': 'đã sửa', 'regressed': 'hỏng lại', 'new_rows': 'mới', 'removed_rows': 'đã xóa',
+        'removed_since': 'Đã xóa so với',
         'all': 'Tất cả', 'changed': 'Thay đổi', 'missing_filter': 'Thiếu bằng chứng',
         'search': 'Tìm theo ID hoặc nội dung', 'missing': 'thiếu', 'none_yet': 'Chưa có ở lần chạy này',
         'pin_hint': 'bấm để ghim', 'pinned': 'đã ghim · Esc hoặc bấm ra ngoài để đóng',
@@ -333,6 +335,15 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
         if evidence:
             row['ev_now'], row['ev_prev'] = now['ev'], prev['ev'] if prev else []
         rows.append(row)
+    removed = []
+    if len(runs) > 1:
+        current_ids = {e[0] for e in last.get('ledger') or []}
+        for entry in runs[-2].get('ledger') or []:
+            if entry[0] in current_ids or (selected and entry[0] not in wanted):
+                continue
+            prev = previous.get(entry[0])
+            removed.append({'id': entry[0], 'what': entry[1],
+                            'prev': {'status': prev['status'], 'verify': prev['verify']} if prev else None})
     cur = summaries[-1] if summaries else {}
     blockers = []
     if selected:
@@ -360,7 +371,7 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
              for e in view['ev']]
     evidence_result = {'items': items, 'have': cur.get('have', 0), 'need': cur.get('need', 0),
                        'missing': cur.get('need', 0) - cur.get('have', 0)}
-    return {'runs': summaries, 'rows': rows, 'evidence': evidence, 'done': done, 'blockers': blockers,
+    return {'runs': summaries, 'rows': rows, 'removed': removed, 'evidence': evidence, 'done': done, 'blockers': blockers,
             'evidence_result': evidence_result,
             'goal': last.get('goal', ''), 'n': cur.get('n'), 'prev_n': summaries[-2]['n'] if len(summaries) > 1 else None}
 
@@ -463,6 +474,13 @@ def render_md(model, labels, run_id):
         cells += [r['now']['status'], r['now']['verify'] or '—', str(r['tc'])]
         if model['evidence']:
             cells.append(f"{r['have']}/{r['need']}" + (f" {L['missing']} {r['need'] - r['have']}" if r['have'] < r['need'] else ''))
+        cells.append(md_cell(r['what']))
+        out.append('| ' + ' | '.join(cells) + ' |')
+    for r in model.get('removed') or []:
+        cells = [md_cell(r['id'])] + ([(r['prev'] or {}).get('status', '—')] if model['prev_n'] else [])
+        cells += [L.get('removed_rows', 'removed').upper(), '—', '0']
+        if model['evidence']:
+            cells.append('—')
         cells.append(md_cell(r['what']))
         out.append('| ' + ' | '.join(cells) + ' |')
     return '\n'.join(out) + '\n'

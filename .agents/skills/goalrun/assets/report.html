@@ -120,7 +120,7 @@ if(areas.length>1){const bars=areas.map(a=>{const rs=rows.filter(r=>r.area===a),
 const evCell=(r,side)=>{const ev=side==='prev'?r.ev_prev:r.ev_now,st=side==='prev'?(r.prev||{}).status:r.now.status;if(!ev||!ev.length)return html`<span class="mut">—</span>`;
  const have=ev.filter(e=>e.file).length,first=ev.find(e=>e.src&&/\.(png|jpe?g|gif|webp|svg|avif)$/i.test(e.src)),vid=ev.find(e=>e.src&&/\.(mp4|webm|mov|mkv)$/i.test(e.src));
  const kinds=[...new Set(ev.map(e=>e.kind))],cls=st==='FAIL'?'bad':st==='WAIT'?'warnb':'good';
- const thumb=first?html`<span class="th ${cls}"><img src="${first.src}" alt="" loading="lazy"></span>`:vid?html`<span class="th vid ${cls}"><video src="${vid.src}#t=60" muted preload="metadata"></video></span>`:html`<span class="th log ${cls}">${kb(kinds[0])}</span>`;
+ const thumb=first?html`<span class="th ${cls}"><img src="${first.src}" alt="" loading="lazy"></span>`:vid?html`<span class="th vid ${cls}"><video src="${vid.src}#t=0.1" muted preload="metadata"></video></span>`:html`<span class="th log ${cls}">${kb(kinds[0])}</span>`;
  const media=first||vid;
  return html`<span class="evc">${thumb}<span class="cnt${have<ev.length?' s warn':''}">${media?html`${kinds.map(kb)} `:html`${kinds.slice(1).map(kb)}${kinds.length>1?' ':''}`}${have}/${ev.length}${have<ev.length?html` · ${L.missing} ${ev.length-have}`:''}</span></span>`;
 };
@@ -128,10 +128,12 @@ const unproven=r=>r.unproven;
 const why=r=>[r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?L.why_regressed+' '+R+prev.n:r.now.status==='FAIL'?L.why_fail:'',r.now.verify==='HOL'?L.why_hol:unproven(r)?(r.now.verify==='UNV'?L.w_unv:r.now.verify):'',r.now.status==='WAIT'?L.why_wait:'',missing(r)?(r.need-r.have)+' '+L.why_missing:''].filter(Boolean).join(' · ');
 const rank=r=>r.prev&&r.prev.status==='PASS'&&r.now.status==='FAIL'?0:r.now.status==='FAIL'?1:r.now.verify==='HOL'?2:unproven(r)?3:missing(r)?4:5;
 const att=rows.filter(r=>r.now.status!=='PASS'||unproven(r)||missing(r)).sort((a,b)=>rank(a)-rank(b));
+const removed=D.removed||[];
 const PV=prev?R+prev.n:'',NV=R+cur.n;
 const rowHtml=(r,withWhy)=>html`<tr data-id="${r.id}" data-tags="${[r.now.status,r.now.verify,r.prev&&r.prev.status!==r.now.status?'CHANGED':'',missing(r)?'MISSING':''].join(' ')}" data-text="${(r.id+' '+r.what).toLowerCase()}"><td><code>${r.id}</code></td>${prev?html`<td>${bd(r.prev?r.prev.status:'—')}</td>`:''}<td>${bd(r.now.status)}</td><td>${bd(r.now.verify)}</td><td>${r.tc}</td>${D.evidence?html`${prev?html`<td>${evCell(r,'prev')}</td>`:''}<td>${evCell(r,'now')}</td>`:''}<td>${r.what}${prev&&!r.prev?html` <span class="new">${L.new_rows}</span>`:''}</td>${withWhy?html`<td>${why(r)}</td>`:''}</tr>`;
+const removedRowHtml=(r,withWhy)=>html`<tr data-id="${r.id}" data-tags="REMOVED CHANGED" data-text="${(r.id+' '+r.what).toLowerCase()}"><td><code>${r.id}</code></td>${prev?html`<td>${bd(r.prev?r.prev.status:'—')}</td>`:''}<td>${bd('WAIT','',L.removed_rows||'REMOVED')}</td><td>${bd('—')}</td><td>0</td>${D.evidence?html`${prev?html`<td><span class="mut">—</span></td>`:''}<td><span class="mut">—</span></td>`:''}<td>${r.what}</td>${withWhy?html`<td>${(L.removed_since||'Removed since')+' '+PV}</td>`:''}</tr>`;
 const head=withWhy=>html`<thead><tr><th>ID</th>${prev?html`<th>${PV}</th>`:''}<th>${NV}</th><th>VER</th><th>TC</th>${D.evidence?html`${prev?html`<th>${L.evidence_col} ${PV} (${L.before})</th>`:''}<th>${L.evidence_col} ${NV} (${L.after})</th>`:''}<th>${L.requirement}</th>${withWhy?html`<th>${L.why}</th>`:''}</tr></thead>`;
-if(att.length)sections.push(panel('E',L.attention,html`<div class="scroll"><table>${head(true)}<tbody>${att.map(r=>rowHtml(r,true))}</tbody></table></div>`,att.length+' / '+rows.length,true));
+if(att.length||removed.length)sections.push(panel('E',L.attention,html`<div class="scroll"><table>${head(true)}<tbody>${att.map(r=>rowHtml(r,true))}${removed.map(r=>removedRowHtml(r,true))}</tbody></table></div>`,(att.length+removed.length)+' / '+rows.length,true));
 // F all rows
 const chip=(k,l,n,on)=>html`<button data-f="${k}" class="${on?'on':''}">${l} <span>${n}</span></button>`;
 const tools=html`<div class="tools">${chip('ALL',L.all,rows.length,1)}${chip('FAIL','FAIL',cur.fail)}${chip('HOL','HOL',cur.hol)}${chip('WAIT','WAIT',cur.wait)}${chip('UNV','UNV',cur.unv)}${D.evidence?chip('MISSING',L.missing_filter,rows.filter(missing).length):''}${prev?chip('CHANGED',L.changed,rows.filter(r=>r.prev&&r.prev.status!==r.now.status).length):''}<input type="search" placeholder="${L.search}" aria-label="${L.search}"></div>`;

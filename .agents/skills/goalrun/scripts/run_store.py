@@ -417,6 +417,8 @@ class ReportFiles:
             current = self.path('artifacts/current')
             if os.path.isdir(current):
                 shutil.rmtree(current)
+            elif os.path.lexists(current):
+                os.unlink(current)
             os.makedirs(current, exist_ok=True)
             # Archive any orphan R<k> left by a killed record() so the next run is never wedged.
             try:
@@ -484,6 +486,8 @@ class ReportFiles:
                         dst = self.path(f'artifacts/R{n}/{rel}')
                         os.makedirs(os.path.dirname(dst), exist_ok=True)
                         shutil.copy2(src, dst)
+                if not os.path.isdir(current) and os.path.lexists(current):
+                    os.unlink(current)
                 os.makedirs(current, exist_ok=True)
                 self.write_text('history.jsonl', text)
             except BaseException:

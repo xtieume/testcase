@@ -373,6 +373,43 @@ global.innerWidth=1200;global.innerHeight=800;
         with self.assertRaises(OSError):
             report.read_cases(tc)
 
+    def test_removed_requirements_appear_in_model_markdown_and_html(self):
+        import report
+        runs = [
+            {'n': 1, 'at': 1, 'ledger': [['REQ-A', 'Keep A'], ['REQ-B', 'Drop B']],
+             'reqs': ['REQ-A', 'REQ-B'], 'rows': {'REQ-A': 'VERIFIED', 'REQ-B': 'PASS'},
+             'fingerprint': {'source': '1'}},
+            {'n': 2, 'at': 2, 'ledger': [['REQ-A', 'Keep A']],
+             'reqs': ['REQ-A'], 'rows': {'REQ-A': 'VERIFIED'},
+             'fingerprint': {'source': '2'}},
+        ]
+        model = report.build(runs)
+        self.assertEqual([r['id'] for r in model['removed']], ['REQ-B'])
+        md = report.render_md(model, report.LABELS['en'], 'shop')
+        self.assertIn('| REQ-B | PASS | REMOVED |', md)
+        if shutil.which('node'):
+            page = report.render_html(model, report.LABELS['en'], 'en', 'shop')
+            data = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+            script = page.split('<script>')[1].split('</script>')[0]
+            harness = '''
+const data=JSON.parse(process.argv[1]);
+const app={};
+global.document={getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:app},
+ querySelector(){return {}},querySelectorAll(){return []},addEventListener(){}};
+'''
+            out = subprocess.run(['node', '-e', harness + script + '\nconsole.log(app.innerHTML);', data],
+                                 capture_output=True, text=True, check=True)
+            self.assertIn('REQ-B', out.stdout)
+            self.assertIn('Removed since R1', out.stdout)
+
+    def test_check_replacing_artifacts_current_with_file_does_not_wedge_run(self):
+        self.ledger(cart='rm -rf "$GOALRUN_ARTIFACTS" && echo oops > "$GOALRUN_ARTIFACTS"', price='true')
+        self.run_checks(0)
+        self.assertEqual(len(self.history()), 1)
+        self.ledger(cart='true', price='true')
+        self.run_checks(0)
+        self.assertEqual(len(self.history()), 2)
+
     def test_start_session_archives_orphan_artifact_dir_from_killed_record(self):
         self.run_checks(1)
         orphan = self.folder() / 'artifacts/R2'
@@ -782,7 +819,7 @@ global.document={getElementById(id){return id==='report-data'?{textContent:JSON.
         out = subprocess.run(['node', '-e', harness + script + '\nconsole.log(app.innerHTML);', data],
                              capture_output=True, text=True, check=True)
         self.assertIn('class="th vid good"', out.stdout)
-        self.assertIn('<video src="artifacts/R1/TC-1/capture.MKV#t=60"', out.stdout)
+        self.assertIn('<video src="artifacts/R1/TC-1/capture.MKV#t=0.1"', out.stdout)
 
     # --- history -----------------------------------------------------------------------
     def test_nonreport_actions_reject_report_flags_even_at_default_values(self):

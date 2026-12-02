@@ -237,6 +237,17 @@ Searched the tree for: first, second, third — nothing outside the set.
                                      "| 1 | merged | 4 | 1 | 0 | 0 |\n| 2 | rebuilt | | | | |\n"
                                      "| 1 | merged | 3 | 2 | 0 | 0 |\n| 2 | merged | 0 | 0 | 0 | 0 |"))
     assert problems == [], problems
+    # six consecutive rounds with material findings and no rebuilt/escalated stop is symptom-patching
+    six_rounds = "\n".join(f"| {i} | merged | 0 | 1 | 0 | 0 |" for i in range(1, 7))
+    fires(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |", six_rounds),
+          "shared root cause", "six material rounds without stop or escalation")
+    # an escalated checkpoint after round 5 resets the streak when the loop resumes and converges
+    escalated_log = (
+        "\n".join(f"| {i} | merged | 0 | 1 | 0 | 0 |" for i in range(1, 6))
+        + "\n| 5 | escalated | | | | |\n| 6 | merged | 0 | 1 | 0 | 0 |\n| 7 | merged | 0 | 0 | 0 | 0 |"
+    )
+    problems, _ = run(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |", escalated_log))
+    assert problems == [], problems
     fires(report.replace("| 1 | merged | 0 | 0 | 0 | 0 |",
                          "| 1 | merged | 0 | 15 | 0 | 0 |"),
           "a flip is a new claim", "mass flip as the last round")
@@ -314,8 +325,10 @@ def lint_round_log(path, text):
 
     `New rows` staying at or above `Verdict changes` for two rounds means the loop is finding
     the checklist, not refining an audit — the set or the decomposition is wrong, and only a
-    `rebuilt` round answers that. A last round that changed more than five verdicts is itself
-    unreviewed: a flip is a new claim, and the round after it is what checks it."""
+    `rebuilt` round answers that. Six consecutive rounds with material findings and no
+    `rebuilt` or `escalated` stop means the loop is patching symptoms instead of diagnosing a
+    shared root cause. A last round that changed more than five verdicts is itself unreviewed:
+    a flip is a new claim, and the round after it is what checks it."""
     problems, header, rounds, in_log = [], None, [], False
     for line in text.splitlines():
         if line.startswith("#"):
@@ -338,17 +351,26 @@ def lint_round_log(path, text):
             return 0
 
     streak = 0
+    material_streak = 0
     for row in rounds:
-        if "rebuilt" in row.get("status", "").lower():
+        status = row.get("status", "").lower()
+        if "rebuilt" in status or "escalated" in status:
             streak = 0
+            material_streak = 0
             continue
-        new, changed = num(row, "new rows"), num(row, "verdict changes")
+        new, changed, rejected = num(row, "new rows"), num(row, "verdict changes"), num(row, "citations rejected")
         streak = streak + 1 if new and new >= changed else 0
+        material_streak = material_streak + 1 if (new + changed + rejected) > 0 else 0
         if streak == 2:
             problems.append(f"{path}: round {row['round']} is the second running where `New rows` "
                             f"({new}) is at least `Verdict changes` ({changed}) — the loop is "
                             f"discovering the checklist, not refining it. Stop, redo steps 1–2, "
                             f"log the round as `rebuilt`, restart at round 1")
+        if material_streak == 6:
+            problems.append(f"{path}: round {row['round']} is the 6th running with material "
+                            f"findings and no `rebuilt` or `escalated` stop — stop patching row "
+                            f"by row, diagnose the shared root cause, and ask the user before "
+                            f"running another round")
     if rounds and num(rounds[-1], "verdict changes") > 5:
         problems.append(f"{path}: the last round changed {num(rounds[-1], 'verdict changes')} "
                         f"verdicts and nothing reviewed them — a flip is a new claim; run the "

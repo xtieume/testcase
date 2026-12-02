@@ -1240,6 +1240,67 @@ global.innerWidth=1200;global.innerHeight=800;
         self.assertIn('missing', out.stdout)
         self.assertIn('TC-CART-002', out.stdout)
 
+    @unittest.skipUnless(shutil.which('node'), 'optional JavaScript renderer check needs Node')
+    def test_chart_stacks_run_labels_and_expands_viewbox_for_many_runs(self):
+        import re
+        import report
+        runs = [{'n': i, 'at': 1700000000 + i * 60, 'ledger': [['A', 'a']],
+                 'rows': {'A': 'PASS'}, 'cases': {}} for i in range(1, 13)]
+        model = report.build(runs)
+        page = report.render_html(model, report.LABELS['en'], 'en', 'shop')
+        data = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+        script = page.split('<script>')[1].split('</script>')[0]
+        harness = '''
+const data=JSON.parse(process.argv[1]);
+const elements={app:{},pv:{style:{},classList:{toggle(){}}}};
+global.document={getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:elements[id]},
+ querySelector(){return {}},querySelectorAll(){return []},addEventListener(){}};
+''' + script + '\nconsole.log(elements.app.innerHTML);'
+        rendered = subprocess.run(['node', '-e', harness, data], capture_output=True, text=True, check=True).stdout
+        self.assertIn('<div class="chart-wrap">', rendered)
+        vb = re.search(r'viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"', rendered)
+        self.assertIsNotNone(vb)
+        self.assertGreaterEqual(float(vb.group(1)), 44 + 20 + 12 * 80)
+        xs = [float(x) for x in re.findall(r'<text x="([^"]+)"[^>]*class="rn"', rendered)]
+        self.assertEqual(len(xs), 12)
+        for a, b in zip(xs, xs[1:]):
+            self.assertGreaterEqual(b - a, 80.0 - 1e-6)
+        self.assertEqual(len(re.findall(r'class="tm"', rendered)), 12)
+        self.assertEqual(len(re.findall(r'class="tc"', rendered)), 12)
+
+    @unittest.skipUnless(shutil.which('node'), 'optional JavaScript renderer check needs Node')
+    def test_dark_mode_css_and_theme_toggle_are_wired(self):
+        import report
+        run = {'n': 1, 'at': 1700000000, 'ledger': [['A', 'a']], 'rows': {'A': 'PASS'}, 'cases': {}}
+        page = report.render_html(report.build([run]), report.LABELS['vi'], 'vi', 'shop')
+        self.assertIn(':root[data-theme="dark"]', page)
+        self.assertIn('@media (prefers-color-scheme:dark)', page)
+        self.assertNotIn('goalrun', page.lower())
+        data = page.split('<script type="application/json" id="report-data">')[1].split('</script>')[0]
+        script = page.split('<script>')[1].split('</script>')[0]
+        harness = '''
+const data=JSON.parse(process.argv[1]);
+const attrs={},store={};
+const btn={attrs:{},setAttribute(k,v){this.attrs[k]=v}};
+const root={setAttribute(k,v){attrs[k]=v},getAttribute(k){return attrs[k]||null},removeAttribute(k){delete attrs[k]}};
+const elements={app:{},pv:{style:{},classList:{toggle(){}}},'theme-toggle':btn};
+global.localStorage={getItem(k){return store[k]||null},setItem(k,v){store[k]=v}};
+global.matchMedia=()=>({matches:false,addEventListener(){}});
+global.document={documentElement:root,getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:elements[id]},
+ querySelector(){return {}},querySelectorAll(){return []},addEventListener(){}};
+''' + script + '''
+const before={theme:attrs['data-theme']||null,text:btn.textContent,pressed:btn.attrs['aria-pressed']};
+btn.onclick();
+const afterDark={theme:attrs['data-theme']||null,text:btn.textContent,pressed:btn.attrs['aria-pressed'],saved:store['report-theme']};
+btn.onclick();
+const afterLight={theme:attrs['data-theme']||null,text:btn.textContent,pressed:btn.attrs['aria-pressed'],saved:store['report-theme']};
+console.log(JSON.stringify({before,afterDark,afterLight}));
+'''
+        res = json.loads(subprocess.run(['node', '-e', harness, data], capture_output=True, text=True, check=True).stdout)
+        self.assertEqual(res['before'], {'theme': None, 'text': 'Chế độ tối', 'pressed': 'false'})
+        self.assertEqual(res['afterDark'], {'theme': 'dark', 'text': 'Chế độ sáng', 'pressed': 'true', 'saved': 'dark'})
+        self.assertEqual(res['afterLight'], {'theme': 'light', 'text': 'Chế độ tối', 'pressed': 'false', 'saved': 'light'})
+
 
 if __name__ == '__main__':
     unittest.main()

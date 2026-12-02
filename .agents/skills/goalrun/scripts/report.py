@@ -385,7 +385,7 @@ def translate(model, lang, run_dir, safe=None, files=None):
     labels = json.loads(json.dumps(LABELS.get(lang, LABELS.get(base_lang, LABELS['en']))))
     if lang == 'en':
         return labels, 0, None
-    name = f'translations.{lang}.json'
+    name = f'translations.{lang.lower()}.json'
     path = files.path(name)
     try:
         cache = json.loads(files.read_text(name))

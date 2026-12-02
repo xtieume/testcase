@@ -418,6 +418,18 @@ class ReportFiles:
             if os.path.isdir(current):
                 shutil.rmtree(current)
             os.makedirs(current, exist_ok=True)
+            # Archive any orphan R<k> left by a killed record() so the next run is never wedged.
+            try:
+                recorded = len(self.history())
+            except (OSError, ValueError, RunError):
+                recorded = None
+            if recorded is not None:
+                artifacts_root = self.path('artifacts')
+                for name in sorted(os.listdir(artifacts_root)):
+                    if re.fullmatch(r'R\d+', name) and int(name[1:]) > recorded:
+                        orphan = self.path('artifacts/' + name)
+                        archived = self.path(f'artifacts/orphan-{name}-{uuid.uuid4().hex[:8]}')
+                        os.rename(orphan, archived)
             return current
 
     def record(self, entry, keep=2):
@@ -449,7 +461,7 @@ class ReportFiles:
                     filed = True
                 os.makedirs(current, exist_ok=True)
                 self.write_text('history.jsonl', text)
-            except (OSError, ValueError, RunError):
+            except BaseException:
                 if filed and self.history() == history:
                     if os.path.exists(current):
                         os.rmdir(self.path('artifacts/current'))

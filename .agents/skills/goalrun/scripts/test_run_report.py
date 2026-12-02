@@ -321,13 +321,44 @@ global.innerWidth=1200;global.innerHeight=800;
             'feature.txt :: old :: broken\n')
         self.cli('--run', 'shop', '--token', self.token, '--verify')
         self.assertIn('**DONE**', self.cli('report', 'shop', '--format', 'md').stdout)
-        # An orphan R2 blocks the next history record while checkpoint records the newer command.
-        (self.folder() / 'artifacts/R2').mkdir(parents=True)
+        # A check leaving a symlink in GOALRUN_ARTIFACTS causes record() to refuse while checkpoint advances.
+        check = ('python3 -c "import os, pathlib; '
+                 'p = pathlib.Path(os.environ[\'GOALRUN_ARTIFACTS\']) / \'TC-CART-001.png\'; '
+                 'p.symlink_to(\'feature.txt\'); '
+                 'assert pathlib.Path(\'feature.txt\').read_text() == \'old\\n\'"')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            f'REQ-CART\tCart keeps items\t{check}\t-\tfeature.txt :: old :: broken\n')
         out = self.cli('--run', 'shop', '--token', self.token, '--verify')
         self.assertIn('run history not recorded', out.stderr)
         page = self.cli('report', 'shop', '--format', 'md')
         self.assertIn('**NOT DONE**', page.stdout)
         self.assertIn('not recorded in history', page.stdout)
+
+    def test_start_session_archives_orphan_artifact_dir_from_killed_record(self):
+        self.run_checks(1)
+        orphan = self.folder() / 'artifacts/R2'
+        orphan.mkdir(parents=True)
+        (orphan / 'leftover.png').write_text('stale')
+        self.run_checks(1)
+        self.assertEqual([r['n'] for r in self.history()], [1, 2])
+        archived = [p for p in (self.folder() / 'artifacts').iterdir() if p.name.startswith('orphan-R2-')]
+        self.assertEqual(len(archived), 1)
+        self.assertTrue((archived[0] / 'leftover.png').is_file())
+
+    def test_keyboard_interrupt_during_record_rolls_back_artifact_move(self):
+        import report
+        from run_store import Store
+        from unittest.mock import patch
+        current = self.folder() / 'artifacts/current'
+        current.mkdir(parents=True)
+        (current / 'TC-1.png').write_text('fresh')
+        store = Store(self.root)
+        with patch.object(report.os, 'replace', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                report.record(store.inspect('shop'), {}, str(self.root))
+        self.assertTrue((current / 'TC-1.png').is_file())
+        self.assertFalse((self.folder() / 'artifacts/R1').exists())
+        self.assertEqual(self.history(), [])
 
     def test_regional_vietnamese_tag_uses_builtin_labels(self):
         self.run_checks(1)

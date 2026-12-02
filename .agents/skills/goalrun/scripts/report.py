@@ -61,6 +61,7 @@ LABELS = {
         'b_subset': 'latest run measured a subset or no rows — run the whole ledger',
         'b_exit_nonzero': 'latest command exited nonzero',
         'b_stale': 'workspace or ledger changed after the latest run — rerun checks',
+        'b_history_gap': 'latest command was not recorded in history — rerun checks',
         'b_empty': 'no requirements in ledger',
     },
     'vi': {
@@ -91,6 +92,7 @@ LABELS = {
         'b_subset': 'lần chạy gần nhất chỉ đo một phần hoặc chưa đo dòng nào — cần chạy toàn bộ ledger',
         'b_exit_nonzero': 'lệnh gần nhất thoát khác 0',
         'b_stale': 'code hoặc ledger đã thay đổi sau lần chạy gần nhất — cần chạy lại',
+        'b_history_gap': 'lệnh gần nhất chưa được ghi vào history — cần chạy lại',
         'b_empty': 'ledger chưa có requirement nào',
     },
 }
@@ -192,6 +194,7 @@ def record(view, result, root, safe=None):
     subset_verify = (bool(result['verify_scope']) if 'verify_scope' in result
                      else has_flag('--verify') and not result.get('whole_ledger_verified'))
     entry = {'at': result.get('at') or time.time(), 'commit': _commit(root),
+             'evidence_id': result.get('id'),
              'mode': 'verify' if is_verify else 'only' if is_only else 'all',
              'subset': is_only or subset_verify or not result.get('rows'),
              'exit_code': result.get('exit_code'),
@@ -237,11 +240,11 @@ def _evidence(run, tcs, kinds_of, capture=None):
 
 
 def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, rel_base=None,
-          current_fingerprint=None):
+          current_fingerprint=None, last_evidence=None):
     if run_dir is not None and files is None:
         files = Store(run_dir).reports(run_dir, safe)
         with files.lock():
-            return build(runs, evidence, only, run_dir, safe, files, rel_base, current_fingerprint)
+            return build(runs, evidence, only, run_dir, safe, files, rel_base, current_fingerprint, last_evidence)
     captures = {}
     def capture(n, rel):
         key = n, rel
@@ -336,6 +339,14 @@ def build(runs, evidence=False, only=None, run_dir=None, safe=None, files=None, 
         blockers.append('exit_nonzero')
     if current_fingerprint is not None and (not last.get('fingerprint') or last.get('fingerprint') != current_fingerprint):
         blockers.append('stale')
+    if last_evidence is not None:
+        recorded_id, latest_id = last.get('evidence_id'), last_evidence.get('id')
+        if recorded_id and latest_id:
+            gap = recorded_id != latest_id
+        else:
+            gap = last_evidence.get('at') is not None and last.get('at') != last_evidence.get('at')
+        if gap:
+            blockers.append('history_gap')
     if not rows:
         blockers.append('empty')
     done = (not blockers
@@ -362,11 +373,12 @@ def _flatten(labels, prefix=''):
 def translate(model, lang, run_dir, safe=None, files=None):
     """Labels: built in for en/vi, else from the cache. Content (requirement text, goal): the cache.
     Returns (labels, untranslated count, cache path or None)."""
+    base_lang = (lang or 'en').split('-', 1)[0].lower()
     if lang != 'en' and files is None:
         files = Store(run_dir).reports(run_dir, safe)
         with files.lock():
             return translate(model, lang, run_dir, safe, files)
-    labels = json.loads(json.dumps(LABELS.get(lang, LABELS['en'])))
+    labels = json.loads(json.dumps(LABELS.get(lang, LABELS.get(base_lang, LABELS['en']))))
     if lang == 'en':
         return labels, 0, None
     name = f'translations.{lang}.json'
@@ -380,7 +392,8 @@ def translate(model, lang, run_dir, safe=None, files=None):
     if not isinstance(cache, dict):
         raise ValueError(f'{path}: translation cache must be an object')
     sources = [r['what'] for r in model['rows']] + ([model['goal']] if model['goal'] else [])
-    if lang not in LABELS:
+    builtin_labels = lang in LABELS or base_lang in LABELS
+    if not builtin_labels:
         sources += [v for _, v in _flatten(LABELS['en'])]
     changed = False
     for s in sources:
@@ -393,7 +406,7 @@ def translate(model, lang, run_dir, safe=None, files=None):
     for r in model['rows']:
         r['what'] = tr(r['what'])
     model['goal'] = tr(model['goal'])
-    if lang not in LABELS:
+    if not builtin_labels:
         def walk(d):
             return {k: walk(v) if isinstance(v, dict) else tr(v) for k, v in d.items()}
         labels = walk(labels)
@@ -462,11 +475,12 @@ def command(store, run_id, action, fmt='html', lang='en', out=None, evidence=Fal
         raise ValueError('--out takes a file path or -')
     view = store.inspect(run_id)
     files = store.reports(view['paths']['run_dir'])
+    last_evidence = view['checkpoint'].get('last_evidence')
     with files.lock():
-        return _command(files, run_id, action, fmt, lang, out, evidence, only, current_fingerprint)
+        return _command(files, run_id, action, fmt, lang, out, evidence, only, current_fingerprint, last_evidence)
 
 
-def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fingerprint=None):
+def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fingerprint=None, last_evidence=None):
     run_dir = files.run_dir
     runs = files.history()
     if not runs:
@@ -476,7 +490,7 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fing
     rel_base = os.path.realpath(os.path.dirname(os.path.abspath(target))) if target and target != '-' else run_dir
     model = build(runs, evidence=evidence or action == 'evidence', only=only,
                   run_dir=run_dir, files=files, rel_base=rel_base,
-                  current_fingerprint=current_fingerprint)
+                  current_fingerprint=current_fingerprint, last_evidence=last_evidence)
     if action == 'evidence':
         lines, missing = evidence_lines(model)
         print('row\ttest case\tkind\tstate\tfile')

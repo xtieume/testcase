@@ -304,12 +304,34 @@ global.innerWidth=1200;global.innerHeight=800;
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "goal": ["bad"]}\n',
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "subset": "yes"}\n',
                     '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]], "exit_code": "0"}\n',
+                    '{"n": 1, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a", "MANUAL:x"]]}\n',
+                    '{"n": 2, "rows": {"REQ-CART": "PASS"}, "ledger": [["REQ-CART", "a"]]}\n',
                     '{"n": 1, "rows": {}, "ledger": "bad"}\n'):
             with self.subTest(bad=bad.strip()):
                 (self.folder() / 'history.jsonl').write_text(bad)
                 out = self.cli('report', 'shop', code=2)
                 self.assertIn('history.jsonl', out.stderr)
                 self.assertNotIn('Traceback', out.stderr)
+
+    def test_unrecorded_latest_command_blocks_done_with_history_gap(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-CART\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text(
+            'REQ-CART\tCart keeps items\tpython3 -c "assert open(\'feature.txt\').read() == \'old\\n\'"\t-\t'
+            'feature.txt :: old :: broken\n')
+        self.cli('--run', 'shop', '--token', self.token, '--verify')
+        self.assertIn('**DONE**', self.cli('report', 'shop', '--format', 'md').stdout)
+        # An orphan R2 blocks the next history record while checkpoint records the newer command.
+        (self.folder() / 'artifacts/R2').mkdir(parents=True)
+        out = self.cli('--run', 'shop', '--token', self.token, '--verify')
+        self.assertIn('run history not recorded', out.stderr)
+        page = self.cli('report', 'shop', '--format', 'md')
+        self.assertIn('**NOT DONE**', page.stdout)
+        self.assertIn('not recorded in history', page.stdout)
+
+    def test_regional_vietnamese_tag_uses_builtin_labels(self):
+        self.run_checks(1)
+        out = self.cli('report', 'shop', '--lang', 'vi-VN', '--format', 'md')
+        self.assertIn('# Báo cáo: shop', out.stdout)
 
     def test_empty_out_argument_is_rejected(self):
         self.run_checks(1)

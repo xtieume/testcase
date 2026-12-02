@@ -353,8 +353,8 @@ class ReportFiles:
     def _validate_history_entry(entry, line_no):
         if not isinstance(entry, dict):
             raise ValueError(f'line {line_no}: entry must be an object')
-        if type(entry.get('n')) is not int or entry['n'] <= 0:
-            raise ValueError(f'line {line_no}: n must be a positive integer')
+        if type(entry.get('n')) is not int or entry['n'] != line_no:
+            raise ValueError(f'line {line_no}: n must equal {line_no}')
         rows = entry.get('rows')
         if not isinstance(rows, dict) or any(
                 not isinstance(k, str) or (v is not None and not isinstance(v, str))
@@ -362,9 +362,11 @@ class ReportFiles:
             raise ValueError(f'line {line_no}: rows must map row IDs to status strings')
         ledger = entry.get('ledger')
         if not isinstance(ledger, list) or any(
-                not isinstance(r, list) or len(r) < 2 or not isinstance(r[0], str) or not isinstance(r[1], str)
+                not isinstance(r, list) or len(r) not in (2, 3) or
+                not isinstance(r[0], str) or not isinstance(r[1], str) or
+                (len(r) == 3 and type(r[2]) is not bool)
                 for r in ledger):
-            raise ValueError(f'line {line_no}: ledger must be a list of [id, what, ...] rows')
+            raise ValueError(f'line {line_no}: ledger must be a list of [id, what] or [id, what, manual] rows')
         if 'reqs' in entry and (not isinstance(entry['reqs'], list) or
                                 any(not isinstance(r, str) for r in entry['reqs'])):
             raise ValueError(f'line {line_no}: reqs must be a list of strings')
@@ -387,7 +389,7 @@ class ReportFiles:
                 isinstance(entry['at'], bool) or not isinstance(entry['at'], (int, float)) or
                 not math.isfinite(entry['at'])):
             raise ValueError(f'line {line_no}: at must be a finite number')
-        for key in ('goal', 'commit', 'mode'):
+        for key in ('goal', 'commit', 'mode', 'evidence_id'):
             if key in entry and entry[key] is not None and not isinstance(entry[key], str):
                 raise ValueError(f'line {line_no}: {key} must be a string')
         for key in ('subset', 'inputs_changed'):

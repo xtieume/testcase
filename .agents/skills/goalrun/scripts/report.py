@@ -108,7 +108,7 @@ def read_cases(path):
     cases = {}
     try:
         lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
-    except OSError:
+    except FileNotFoundError:
         return cases
     header = None
     for i, line in enumerate(lines):
@@ -137,7 +137,7 @@ def read_ledger(path):
     rows = []
     try:
         text = Path(path).read_text(encoding='utf-8-sig')
-    except OSError:
+    except FileNotFoundError:
         return rows
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith('#'):
@@ -156,7 +156,7 @@ def read_lines(path):
     ids, seen = [], set()
     try:
         lines = Path(path).read_text(encoding='utf-8-sig').splitlines()
-    except OSError:
+    except FileNotFoundError:
         return ids
     for raw in lines:
         line = raw.strip()
@@ -506,6 +506,9 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fing
         print('\n'.join(lines) if lines else '(no test case declares evidence in testcases.md)')
         result = model['evidence_result']
         print(f"{result['have']}/{result['need']} present, {missing} missing")
+        if 'history_gap' in model['blockers']:
+            sys.stderr.write(f'latest command for {run_id} was not recorded in history — rerun checks\n')
+            return 1
         return 1 if missing else 0
     labels, untranslated, cache = translate(model, lang, run_dir, files=files)
     if untranslated:
@@ -518,7 +521,9 @@ def _command(files, run_id, action, fmt, lang, out, evidence, only, current_fing
     else:
         sys.stdout.write(text)
     missing = model['runs'][-1]['missing'] if evidence else 0
+    gap = evidence and 'history_gap' in model['blockers']
     if missing:
         sys.stderr.write(f'{missing} requirement(s) with evidence missing — see `evidence {run_id}`\n')
-        return 1
-    return 0
+    if gap:
+        sys.stderr.write(f'latest command for {run_id} was not recorded in history — rerun checks\n')
+    return 1 if (missing or gap) else 0

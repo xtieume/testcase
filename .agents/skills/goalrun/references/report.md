@@ -56,7 +56,9 @@ lists what needs attention, and lists every row with a filter and a search box.
   IDs match each listed row; untraced `REG` cases stay outside row-level evidence).
 - **Where it goes.** Every named command exports `GOALRUN_ARTIFACTS` to its checks. A test writes
   `$GOALRUN_ARTIFACTS/<TC-ID>/<anything>` or `$GOALRUN_ARTIFACTS/<TC-ID>.<ext>`. When the command
-  ends, the folder is filed as `artifacts/R<n>/`. How the files are captured is the user's call;
+  ends, the folder is filed as `artifacts/R<n>/`. For `MANUAL` rows that declare evidence, place
+  the person's captures in `<run_dir>/artifacts/manual/<TC-ID>/` (or `<TC-ID>.<ext>`); goalrun
+  copies them into each recorded run's `artifacts/R<n>/`. How the files are captured is the user's call;
   by default the repository's own tests capture them (a Playwright `screenshot`/`video`, the
   runner's log, the response the test asserted on). Outline the region that proves the case
   before a screenshot (green when it holds, red when it does not).

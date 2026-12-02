@@ -116,7 +116,7 @@ tests one implementation, not one requirement.
 
 **Evidence** — what the test must leave behind as proof: `IMG`, `VID`, `LOG`, `API`, `FILE`, or any other kind named by its file extension (`PDF`, `CSV`); several with commas; `—` for none. Fill it for every case even when nobody asked for evidence yet. One capture may satisfy overlapping kinds (`IMG, FILE`); counts measure satisfied kinds, not distinct files. For older ten-column tables, add `Evidence` and fill every live row with kinds or `—`.
 
-Step 7's test writes the files to `$GOALRUN_ARTIFACTS/<ID>/` unless the user asked for another way. Outside a named run, when `$GOALRUN_ARTIFACTS` is unset, use `$TESTCASE_DIR/artifacts/<ID>/` and say that evidence is managed by goalrun only inside a named run.
+Step 7's test writes the files to `$GOALRUN_ARTIFACTS/<ID>/` unless the user asked for another way. For `MANUAL` rows that declare evidence inside a named run, place the person's captures in `<run_dir>/artifacts/manual/<ID>/` so goalrun includes them in recorded runs. Outside a named run, when `$GOALRUN_ARTIFACTS` is unset, use `$TESTCASE_DIR/artifacts/<ID>/` and say that evidence is managed by goalrun only inside a named run.
 
 Goalrun's `report --evidence` and `evidence` commands check the files (`../goalrun/references/report.md`) for test cases traced to ledger rows (comma-separated `Req` IDs match each listed row; untraced `REG` cases are not row-bound). Only `report` takes `--format`, `--lang`, `--out` and `--evidence`; both take `--only`, and other lifecycle actions reject those flags.
 

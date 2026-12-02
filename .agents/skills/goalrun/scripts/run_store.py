@@ -432,44 +432,87 @@ class ReportFiles:
                         os.rename(orphan, archived)
             return current
 
+    def _scan_artifacts(self, root_dir, seen=None):
+        """Validate every directory/file under root_dir (rejecting symlinks) and return (rel_paths, tc_map)."""
+        rels, artifacts = [], {}
+        if not os.path.isdir(root_dir):
+            return rels, artifacts
+        for base, dirs, names in os.walk(root_dir):
+            for name in dirs:
+                self.path(os.path.relpath(os.path.join(base, name), self.run_dir))
+            for name in sorted(names):
+                full = self.path(os.path.relpath(os.path.join(base, name), self.run_dir))
+                rel = os.path.relpath(full, root_dir).replace(os.sep, '/')
+                if seen is not None and rel in seen:
+                    continue
+                rels.append(rel)
+                first = rel.split('/')[0]
+                tc = first if '/' in rel else first.split('.')[0]
+                artifacts.setdefault(tc, []).append(rel)
+        return rels, artifacts
+
     def record(self, entry, keep=2):
         with self.lock():
             history = self.history()
             n = len(history) + 1
-            current, target = self.path('artifacts/current'), self.path(f'artifacts/R{n}')
+            current = self.path('artifacts/current')
+            manual = self.path('artifacts/manual')
+            target = self.path(f'artifacts/R{n}')
             if os.path.lexists(target):
                 raise ValueError(f'artifact target already exists: {target}; reconcile the orphan before recording')
-            artifacts = {}
-            has_captures = os.path.isdir(current) and bool(os.listdir(current))
-            if has_captures:
-                for base, dirs, names in os.walk(current):
-                    for name in dirs:
-                        self.path(os.path.relpath(os.path.join(base, name), self.run_dir))
-                    for name in sorted(names):
-                        full = self.path(os.path.relpath(os.path.join(base, name), self.run_dir))
-                        rel = os.path.relpath(full, current).replace(os.sep, '/')
-                        first = rel.split('/')[0]
-                        tc = first if '/' in rel else first.split('.')[0]
-                        artifacts.setdefault(tc, []).append(rel)
+            current_rels, artifacts = self._scan_artifacts(current)
+            manual_rels, manual_artifacts = self._scan_artifacts(manual, seen=set(current_rels))
+            for tc, paths in manual_artifacts.items():
+                artifacts.setdefault(tc, []).extend(paths)
+            has_current = bool(current_rels)
+            has_manual = bool(manual_rels)
             entry = dict(entry, n=n, artifacts={k: sorted(v) for k, v in sorted(artifacts.items())})
             text = ''.join(json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n'
                            for item in history + [entry])
-            filed = False
+            filed_current = False
+            created_target = False
             try:
-                if has_captures:
+                if has_current:
                     os.rename(current, target)
-                    filed = True
+                    filed_current = True
+                elif has_manual:
+                    os.makedirs(target, exist_ok=True)
+                    created_target = True
+                if has_manual:
+                    for rel in manual_rels:
+                        src = self.path(f'artifacts/manual/{rel}')
+                        dst = self.path(f'artifacts/R{n}/{rel}')
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        shutil.copy2(src, dst)
                 os.makedirs(current, exist_ok=True)
                 self.write_text('history.jsonl', text)
             except BaseException:
-                if filed and self.history() == history:
-                    if os.path.exists(current):
-                        os.rmdir(self.path('artifacts/current'))
-                    os.rename(self.path(f'artifacts/R{n}'), current)
+                if (filed_current or created_target) and self.history() == history:
+                    if filed_current:
+                        if os.path.exists(current):
+                            os.rmdir(self.path('artifacts/current'))
+                        for rel in manual_rels:
+                            copied = self.path(f'artifacts/R{n}/{rel}')
+                            if os.path.exists(copied):
+                                os.unlink(copied)
+                        os.rename(self.path(f'artifacts/R{n}'), current)
+                    elif created_target and os.path.isdir(target):
+                        shutil.rmtree(target)
                 raise
-            for name in os.listdir(self.path('artifacts')):
+            artifacts_root = self.path('artifacts')
+            orphans = []
+            for name in sorted(os.listdir(artifacts_root)):
                 if re.fullmatch(r'R\d+', name) and int(name[1:]) < n - keep + 1:
                     shutil.rmtree(self.path('artifacts/' + name))
+                else:
+                    match = re.fullmatch(r'orphan-R(\d+)-[0-9a-f]+', name)
+                    if match:
+                        if int(match.group(1)) < n - keep + 1:
+                            shutil.rmtree(self.path('artifacts/' + name))
+                        else:
+                            orphans.append(name)
+            for name in orphans[:-keep] if keep > 0 else orphans:
+                shutil.rmtree(self.path('artifacts/' + name))
             return entry
 
     def capture(self, n, rel, rel_base, include_text=False):

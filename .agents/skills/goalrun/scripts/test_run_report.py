@@ -333,6 +333,45 @@ global.innerWidth=1200;global.innerHeight=800;
         page = self.cli('report', 'shop', '--format', 'md')
         self.assertIn('**NOT DONE**', page.stdout)
         self.assertIn('not recorded in history', page.stdout)
+        ev = self.cli('evidence', 'shop', code=1)
+        self.assertIn('not recorded in history', ev.stderr)
+        rep_ev = self.cli('report', 'shop', '--format', 'md', '--evidence', code=1)
+        self.assertIn('not recorded in history', rep_ev.stderr)
+
+    def test_manual_row_evidence_is_copied_from_artifacts_manual_on_sign_and_verify(self):
+        (self.folder() / 'goalrun/reqs.txt').write_text('REQ-MANUAL\n')
+        (self.folder() / 'goalrun/ledger.tsv').write_text('REQ-MANUAL\tVisual check\tMANUAL:alice\t-\t\n')
+        (self.folder() / 'testcase/testcases.md').write_text(
+            '| ID | Req | Test case | Automatable | Evidence |\n'
+            '|---|---|---|---|---|\n'
+            '| TC-MAN-001 | REQ-MANUAL | Human signoff | N | IMG |\n')
+        manual_file = self.folder() / 'artifacts/manual/TC-MAN-001/proof.png'
+        manual_file.parent.mkdir(parents=True)
+        manual_file.write_text('png')
+        self.cli('--run', 'shop', '--token', self.token, '--sign', 'REQ-MANUAL', '--who', 'alice')
+        self.cli('--run', 'shop', '--token', self.token, '--verify')
+        ev = self.cli('evidence', 'shop', code=0)
+        self.assertIn('1/1 present, 0 missing', ev.stdout)
+        rep = self.cli('report', 'shop', '--format', 'md', '--evidence', code=0)
+        self.assertIn('**DONE**', rep.stdout)
+
+    def test_archived_orphan_directories_are_pruned_by_retention(self):
+        self.run_checks(1)
+        orphan = self.folder() / 'artifacts/R2'
+        orphan.mkdir(parents=True)
+        (orphan / 'leftover.png').write_text('stale')
+        for _ in range(3):
+            self.run_checks(1)
+        orphans = [p for p in (self.folder() / 'artifacts').iterdir() if p.name.startswith('orphan-')]
+        self.assertEqual(orphans, [])
+
+    def test_unreadable_testcases_file_raises_instead_of_clearing_evidence(self):
+        import report
+        tc = self.folder() / 'testcase/testcases.md'
+        tc.unlink()
+        tc.mkdir()
+        with self.assertRaises(OSError):
+            report.read_cases(tc)
 
     def test_start_session_archives_orphan_artifact_dir_from_killed_record(self):
         self.run_checks(1)

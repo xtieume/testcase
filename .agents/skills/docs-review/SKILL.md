@@ -220,36 +220,28 @@ you have run.
      in the set, and start the loop again at round 1. What a reviewer already validated — a
      citation corrected, a row split — stays; the rebuild is the decomposition, not the merges.
    * **Material findings** (verdicts changing, citations rejected, the odd new row) → run
-     another round. This holds at round 3, 4, and 5 — a round still changing verdicts proves
-     more remain.
+     another round through round 4 — a round still changing verdicts proves more remain. At
+     round 5, stop at the checkpoint below instead of starting round 6.
    * **A verdict that has flipped twice on the same evidence** → stop spending rounds on it.
      Freeze it `Undecided` and put both readings in `## Open Questions`. An oscillating row is
      an ambiguous spec, not an unfinished audit. A flip driven by a **new citation** is not
      oscillation — the evidence improved, so the loop continues; freezing there would write a
      verdict the report's own citations refute.
-   * **Round 5 still returning material findings (or earlier, if your own merges keep creating
-     new findings)** → stop patching row by row and question the root cause before running
-     another round. Read *which* column is moving first: `New rows` → the set or the
-     decomposition (above); `Verdict changes` → the spec is ambiguous or a row is not atomic
-     (freeze the oscillating rows `Undecided`, put both readings in `## Open Questions`);
-     `Citations rejected` alone, with verdicts standing → citations were transcribed wrong (fix
-     every citation against the file in one pass, run the lint, and one confirming round decides
-     it). Then step back and ask the structural question: *are we patching symptoms one row at a
-     time instead of fixing a shared cause — wrong oracle/scope, duplicated claims across docs,
-     an unstable spec boundary, or merges that introduce new mismatches?* Never silently grind to
-     round 6–10: log the checkpoint as `escalated` in `## Round log`, group the recurring
-     findings by root cause, and ask the user how to proceed before running another round. The
-     lint refuses six consecutive material rounds without a `rebuilt` or `escalated` stop.
-     Whatever the reason, the report's first line names it; a loop that ran out of patience never
-     reads like a clean exit.
+   * **Round 5 still returning material findings (or merges keep creating new findings)** →
+     stop patching row by row. Check which column moved (`New rows` → rebuild; `Verdict changes`
+     → freeze oscillating rows `Undecided`; `Citations rejected` alone → fix citations in one
+     pass + one confirming round), then ask whether you are patching symptoms of a shared root
+     cause (wrong scope/oracle, duplicated claims across docs, ambiguous spec, or self-inflicted
+     regressions). Never grind to round 6–10: log `escalated` in `## Round log`, group findings
+     by root cause, and ask the user before running another round. The lint rejects any round
+     after five material rounds without a `rebuilt` or `escalated` stop; the report's first line
+     names why it stopped.
 
-   A deadline is not a stop condition. The rounds cost minutes, and the round you skip is where
-   the finding you have not thought of lives. Stopping to diagnose and `escalated`-checkpoint a
-   shared root cause at round 5+ is not ending early — you are pausing to fix the cause rather
-   than calling an unconverged audit done. If the user explicitly orders you to stop early,
-   the report's first line reads `INCOMPLETE — review loop stopped after round N with findings
-   outstanding` and lists what the last round returned unmerged. Never end early on your own
-   judgement that it is enough.
+   A deadline is not a stop condition. Stopping to log `escalated` and diagnose a root cause at
+   round 5+ is pausing to fix the cause, not calling an unconverged audit done. If the user
+   explicitly orders you to stop early, the report's first line reads `INCOMPLETE — review loop
+   stopped after round N with findings outstanding` and lists what the last round returned
+   unmerged. Never end early on your own judgement that it is enough.
 
 If the subagent tool genuinely errors — and a reviewer killed mid-run by a rate limit or a
 crash is that, not an empty round — name it in the report and quote the error, then run the
@@ -344,8 +336,8 @@ then the code is the spec, and a mismatch is `Stale`, never a coverage verdict.
 | "The round came back empty, so the shard is clean" | Empty over a `searched`-only shard means the reviewer missed what you missed. Clean requires coverage, not silence. |
 | "The round found nothing, so I should dig up something to report" | An empty round over a fully-read set is convergence. A finding you cannot cite is worse than no finding — it is the row the reader acts on and then has to retract. |
 | "The user is in a hurry" | Deliver fewer requirements audited, not an unreviewed report. An unreviewed audit reads exactly like a reviewed one and is the one nobody re-checks. |
-| "Round 3 came back with real findings, but three rounds is the limit" | There is no arbitrary cap at 3, only convergence — material findings at round 3 mean round 4 exists. What IS a stop signal is 5+ material rounds (or fixes that keep creating new findings): stop patching symptoms and escalate the root cause instead of grinding to round 10. |
-| "Every round finds real issues, so keep looping until round 10" | A loop that still produces material findings at round 5+ is almost never missing one more polish pass — it is patching symptoms of a shared root cause (wrong set, ambiguous spec, duplicated claims, or self-inflicted merge regressions). Stop, group the findings by root cause, log `escalated`, and ask the user. |
+| "Round 3 came back with real findings, but three rounds is the limit" | There is no cap at 3 — material findings at round 3 mean round 4 exists. At round 5+, stop at the root-cause checkpoint instead of grinding to round 10. |
+| "Every round finds real issues, so keep looping until round 10" | Material findings past round 5 signal a shared root cause, not one more polish pass. Log `escalated`, group findings by cause, and ask the user. |
 | "Every round adds rows, so the reviewers are doing their job" | Rows should have come from the spec at step 2. A loop that keeps finding requirements is auditing the wrong set, one round per requirement. Rebuild the set. |
 | "The file mentions the term, so the requirement is Covered" | A word in a file is where to look, not what it says. Cite the line, or the verdict is a grep. |
 | "The round found something, so I have to keep going forever" | Only material findings extend the loop — new row, changed verdict, rejected citation. Nits do not, and an oscillating row gets frozen `Undecided`. |
@@ -360,10 +352,10 @@ then the code is the spec, and a mismatch is `Stale`, never a coverage verdict.
 - About to paste your checklist reasoning into the subagent prompt
 - About to mark a requirement `Covered` with no quote
 - About to call the subagent tool "unavailable" without having called it
-- About to stop the loop on a round with material findings, for any reason other than the user ordering it
+- About to stop the loop on a round with material findings, for any reason other than a `rebuilt`/`escalated` checkpoint or the user ordering it
 - About to report a converged loop with no `## Round log` showing the counts
 - About to present a 5-round non-convergence as a finished audit
-- About to start round 6+ by patching rows one by one without stopping to diagnose the shared root cause and asking the user
+- About to start round 6+ without stopping to diagnose the shared root cause and asking the user
 - About to write `Missing` from a grep of the spec's own wording only
 - About to run round 3 with `New rows` still the largest column in the log
 - About to flip a verdict on a file name, without a line to quote

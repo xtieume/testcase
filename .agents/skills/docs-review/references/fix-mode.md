@@ -90,12 +90,10 @@ stage only the documents you edited — never the review report, which is a work
 
 ## When fixes keep surfacing new gaps
 
-If re-verifying your edits (or a follow-up audit) keeps producing new `Contradict`, `Conflict`,
-or `Stale` rows — or you are on pass 3+ still patching the same area — **stop editing**.
-Ask whether you are patching symptoms of a structural problem (two documents duplicating the
-same rule in different words, an ambiguous spec, or a single source of truth that does not
-exist yet). Group the recurring gaps by root cause, list the concrete options, and ask the
-user before touching the documents again.
+If re-checking fixes keeps producing new `Contradict`, `Conflict`, or `Stale` rows — or pass
+3+ is still patching the same area — **stop editing**. Group the recurring gaps by root cause
+(duplicated claims across docs, ambiguous spec, missing single source of truth) and ask the
+user before editing again.
 
 ## Reporting
 

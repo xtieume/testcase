@@ -233,8 +233,8 @@ you have run.
      pass + one confirming round), then ask whether you are patching symptoms of a shared root
      cause (wrong scope/oracle, duplicated claims across docs, ambiguous spec, or self-inflicted
      regressions). Never grind to round 6–10: log `escalated` in `## Round log`, group findings
-     by root cause, and ask the user before running another round. The lint rejects any round
-     after five material rounds without a `rebuilt` or `escalated` stop; the report's first line
+     by root cause, and ask the user before running another round. The lint rejects five
+     consecutive material rounds without a `rebuilt` or `escalated` stop; the report's first line
      names why it stopped.
 
    A deadline is not a stop condition. Stopping to log `escalated` and diagnose a root cause at

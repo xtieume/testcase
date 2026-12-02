@@ -1258,7 +1258,7 @@ global.document={getElementById(id){return id==='report-data'?{textContent:JSON.
 ''' + script + '\nconsole.log(elements.app.innerHTML);'
         rendered = subprocess.run(['node', '-e', harness, data], capture_output=True, text=True, check=True).stdout
         self.assertIn('<div class="chart-wrap">', rendered)
-        vb = re.search(r'viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)"', rendered)
+        vb = re.search(r'viewBox="0 0 (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)" class="chart"', rendered)
         self.assertIsNotNone(vb)
         self.assertGreaterEqual(float(vb.group(1)), 44 + 20 + 12 * 80)
         xs = [float(x) for x in re.findall(r'<text x="([^"]+)"[^>]*class="rn"', rendered)]
@@ -1289,11 +1289,11 @@ global.matchMedia=()=>({matches:false,addEventListener(){}});
 global.document={documentElement:root,getElementById(id){return id==='report-data'?{textContent:JSON.stringify(data)}:elements[id]},
  querySelector(){return {}},querySelectorAll(){return []},addEventListener(){}};
 ''' + script + '''
-const before={theme:attrs['data-theme']||null,text:btn.textContent,pressed:btn.attrs['aria-pressed']};
+const before={theme:attrs['data-theme']||null,text:btn.attrs['aria-label'],pressed:btn.attrs['aria-pressed']};
 btn.onclick();
-const afterDark={theme:attrs['data-theme']||null,text:btn.textContent,pressed:btn.attrs['aria-pressed'],saved:store['report-theme']};
+const afterDark={theme:attrs['data-theme']||null,text:btn.attrs['aria-label'],pressed:btn.attrs['aria-pressed'],saved:store['report-theme']};
 btn.onclick();
-const afterLight={theme:attrs['data-theme']||null,text:btn.textContent,pressed:btn.attrs['aria-pressed'],saved:store['report-theme']};
+const afterLight={theme:attrs['data-theme']||null,text:btn.attrs['aria-label'],pressed:btn.attrs['aria-pressed'],saved:store['report-theme']};
 console.log(JSON.stringify({before,afterDark,afterLight}));
 '''
         res = json.loads(subprocess.run(['node', '-e', harness, data], capture_output=True, text=True, check=True).stdout)

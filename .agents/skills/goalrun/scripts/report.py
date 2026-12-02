@@ -36,6 +36,7 @@ TEMPLATE = Path(__file__).resolve().parent.parent / 'assets' / 'report.html'
 LABELS = {
     'en': {
         'title': 'Report', 'run': 'Run', 'runs_of': 'of', 'generated': 'generated',
+        'theme_dark': 'Dark mode', 'theme_light': 'Light mode',
         'verdict': 'Verdict', 'done': 'DONE', 'not_done': 'NOT DONE',
         'before_after': 'Before and after', 'every_run': 'Every run', 'by_area': 'By area',
         'attention': 'Needs attention', 'all_rows': 'All requirements', 'metric': 'Metric',
@@ -76,6 +77,7 @@ LABELS = {
     },
     'vi': {
         'title': 'Báo cáo', 'run': 'Lần chạy', 'runs_of': '/', 'generated': 'tạo lúc',
+        'theme_dark': 'Chế độ tối', 'theme_light': 'Chế độ sáng',
         'verdict': 'Kết luận', 'done': 'XONG', 'not_done': 'CHƯA XONG',
         'before_after': 'Trước và sau', 'every_run': 'Mọi lần chạy', 'by_area': 'Theo nhóm',
         'attention': 'Cần xử lý', 'all_rows': 'Tất cả requirement', 'metric': 'Chỉ số',
